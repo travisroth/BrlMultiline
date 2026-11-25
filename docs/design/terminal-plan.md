@@ -1,0 +1,352 @@
+# Terminals
+
+Plan for reading a terminal by its structure: a copy of the buffer to read as a document that
+does not move, going straight to where the latest command's output starts, and moving from
+command to command. Windows Terminal is the main case, since SSH, WSL, PowerShell and programs
+such as Claude Code all run in it; the classic console and PuTTY get what their text allows.
+
+Read [review-flow-plan.md](review-flow-plan.md) first, for how the flow follows the review
+cursor and holds the reader's place against output, and
+[app-layouts-plan.md](app-layouts-plan.md) for laying out a display for one kind of object.
+
+Status: designed and reviewed, nothing built. Phase 0, a probe, comes first. "Review of the
+first draft" says what the review changed.
+
+## The problem
+
+NVDA speaks new output as it arrives, but the reader who wants to read it again, with the review
+cursor in speech or on the display, has to find where it starts. After `git log` that is
+somewhere above, past an unknown number of lines; in Claude Code it is above a response that may
+run to several screens, below an input box that is redrawn all the time. Review by line from the
+prompt finds it eventually. Nothing finds it directly.
+
+The flow and the review hold keep the reader's place once they have found it
+(review-flow-plan.md, phase 4); they do not help them find it. Finding the place and keeping it
+are different needs, and this plan is the first.
+
+A jump to the wrong output is worse than saying the start could not be found, so every command
+here either lands on a boundary it can stand behind or says it has none.
+
+## What the terminals give us
+
+### The objects NVDA makes
+
+1. **Windows Terminal, NVDA's default ("diffing").** `_DiffBasedWinTerminalUIA`, an
+   `EnhancedTermTypedCharSupport`, which is a `Terminal`. Its text is the whole scrollback, read
+   through UIA without bounds. On every text change NVDA's monitor thread reads all of it
+   (`LiveText._getText`, `POSITION_ALL`), compares it with the last copy and queues the new lines
+   to `_reportNewLines`. It does that only while "Report dynamic content changes" is on, and it
+   drops a change of a single character, taking it for typing. Its `event_UIA_notification`
+   discards Terminal's notifications, to avoid speaking output twice.
+2. **Windows Terminal with "Speak new text in Windows Terminal via" set to notifications.**
+   `_NotificationsBasedWinTerminalUIA`, which is plain UIA with the terminal role and none of
+   `Terminal`, `LiveText` or the diffing. NVDA speaks each notification's lines in
+   `event_UIA_notification` and calls `handleUpdate`.
+3. **The console in its own window (conhost), by UIA.** `WinConsoleUIA`, a `Terminal`. The newer
+   API levels read the scrollback too; the older ones are bounded to the screen.
+4. **The console by the legacy window path.** `WinConsole`, a `Terminal`, screen only.
+5. **PuTTY.** NVDA's `putty` app module gives the window `KeyboardHandlerBasedTypedCharSupport`,
+   a `Terminal`, over `DisplayModelLiveText`: the screen as drawn, through the display model,
+   with an editable text info. There is no scrollback to read; what has scrolled off is gone.
+   The same holds for KiTTY and others NVDA treats as PuTTY. SSH from Windows Terminal is the
+   better route for anything long, and the add-on says so rather than working around it.
+
+`reviewHold.isTerminal` accepts all of these: the `Terminal` behaviour, or the terminal role for
+the second (since d5a9f3b).
+
+In the classes built on `EnhancedTermTypedCharSupport` (items 1, 3 and 5), Enter and numpad
+Enter are bound to `script_flush_queuedChars`, which clears NVDA's typed character state and
+sends the key on. So an Enter there is a gesture with a script, not a key with none.
+
+### Windows Terminal's marks, and where they go
+
+Windows Terminal has shell integration (stable since 1.21). A shell set up for it sends the
+FinalTerm sequences, OSC 133 A to D, around its prompt, the command line and the output; and the
+per-profile setting `autoMarkPrompts` marks the line the reader pressed Enter on, with no shell
+set up at all. From Terminal's source (`src/buffer/out/Marks.hpp`, `TextAttribute.hpp`):
+
+1. A mark is `ScrollbarData` on a row of the text buffer: a category (prompt, error, warning,
+   success) and an exit code.
+2. Shell integration also tags each cell's `TextAttribute` with a `MarkKind`: prompt, command or
+   output. `TextBuffer::GetMarkExtents` turns those into extents: where a prompt starts, where
+   its command starts and ends, where the output ends.
+3. What uses them: the marks drawn on the scrollbar, the `scrollToMark` action,
+   `selectCommand` and `selectOutput`, which select a command or its output, and the Quick Fix
+   menu.
+
+None of it reaches UIA. `UiaTextRangeBase::GetAttributeValue` answers only colours, font name,
+font weight, italic, strikethrough, underline and read-only; there is no attribute or annotation
+for a mark, no paragraph unit, and the automation peer raises nothing about marks. Terminal's
+accessibility plan (doc/terminal-a11y-2023.md, "Movement by prompt") proposes treating the
+space between two prompts as a UIA paragraph, tracked under issue 11000, and it is not built.
+So the feature is complete for a sighted user and was never carried to screen readers. Open
+question 1 is about raising it; this plan does not wait for it.
+
+### Windows Terminal's notifications
+
+`TermControlAutomationPeer::NotifyNewOutput` raises `RaiseNotificationEvent(ActionCompleted,
+All, text, "TerminalTextOutput")` with each piece of output as the program wrote it, sanitised.
+It takes the echo of the reader's own keys off the front, and raises nothing for output that is
+only whitespace. It carries no marks. Terminal raises notifications with other activity ids too
+(search results, Quick Fix, previews), and NVDA's notification mode speaks them all alike; only
+`TerminalTextOutput` is output. In the diffing mode the notifications still arrive and NVDA
+discards them, so an overlay can hear them there without changing what NVDA speaks.
+
+### Terminal Access for NVDA
+
+The add-on at github.com/PratikP1/Terminal-Access-for-NVDA finds structure by matching lines
+against fixed patterns: prompts (`PS C:\...>`, `user@host:path$`, `$ `, `> `), errors, stack
+traces, progress bars, headings, and a separate set for AI tools whose markers ("Claude:") do not
+match what Claude Code prints. Its ideas worth having here are its buffer window, the scrollback
+opened in a browse mode window that cannot move while it is read, and moving between commands.
+The rest (a modal command layer, profiles for thirty terminals, typing echo, tones, bookmarks,
+AI explanations, tables found by spacing) is left alone.
+
+## Decisions
+
+1. **One overlay class for every terminal, from the global plugin.** `chooseNVDAObjectOverlayClasses`
+   puts `TerminalReading` first in the class list of any object `reviewHold.isTerminal` would
+   accept, judged from the class list (a class that is a `Terminal`, or whose `role` is the
+   terminal role), since the object is not built yet. NVDA asks the global plugins after the app
+   modules, so PuTTY's classes are already there. Not an app module: Windows Terminal, conhost
+   and PuTTY are different processes, NVDA builds Windows Terminal's support from UIA rather than
+   from an app module, and one class covers them all. Its scripts are bound only in terminals,
+   so its keys cannot clash anywhere else.
+2. **The frozen copy comes first, and is honest about what it holds.** One command opens the
+   text the terminal makes available in `ui.browseableMessage`, as HTML: preformatted, every
+   piece of terminal text escaped before it is placed, and NVDA's own sanitiser left on. Its
+   title says whether it is the whole scrollback or only the screen, as for PuTTY and the older
+   consoles. Browse mode's find, BrlMultiline's flow and quick navigation read it unchanged.
+   Headings for commands are added only where a boundary is substantiated (decisions 4 to 8);
+   until then the copy has none rather than guessed ones. A second command opens the latest
+   command's output alone, once marks exist.
+3. **An Enter is a candidate, recognised by the key, not by its script.** A keyboard gesture
+   whose key is Enter or numpad Enter without modifiers, in a focused terminal, whose script is
+   NVDA's `script_flush_queuedChars` or none, is a submission. A reader who has bound Enter to
+   another command there is respected: that gesture is not one. A braille keyboard's Enter is the
+   braille gesture and then the keyboard Enter NVDA emulates for it; only the keyboard gesture
+   counts, so one submission makes one candidate. `reviewHold.decideExecuteGesture` already sees
+   every gesture, and does this too, in one decider.
+4. **Nothing is read from the terminal while a key is on its way.** The decider runs inside the
+   keyboard hook, before the key is delivered. So it only notes the candidate, with a reference
+   to the caret position the overlay last saw, which it keeps from caret events without reading
+   any text. What decision 5 compares with is a copy of the lines around the caret, the screen's
+   worth, read off the hook once the caret has been still for a moment, not on every keystroke.
+   Phase 0 measures what that costs.
+5. **What an Enter did is read from what changed, not from what is below the caret.** A program
+   with a status line or an input box, such as Claude Code, has text below the caret all the
+   time, and so does a menu; text below the caret says nothing by itself. So once the output
+   settles, the lines around the caret are compared with the copy of decision 4, and the change
+   is one of these:
+   1. **Written after the line the caret was on**, which is unchanged, and the buffer grew: a
+      command at a shell prompt. The output starts on the line after it, since that line was
+      the end of what was typed, wrapped or not.
+   2. **Inserted above the caret's region**, the region itself redrawn, and the buffer grew: a
+      program with an input box, as Claude Code is. Its lines go in above the box, so the output
+      starts at the first line inserted, which is where the reader's message is shown again.
+   3. **Changed in place**, and the buffer did not grow: a menu or a form redrawn. No mark is
+      made.
+   4. **Only below the caret**: the lines that were below the caret at the Enter are a footer,
+      a status line or the bottom of an input box. A change confined to them is never output,
+      and they are left out when the boundary is found, so a status line that counts tokens or
+      spins does not look like a menu, and is never where a jump lands.
+
+   The result, or the reason there is none, is one of three states the commands report:
+   1. **No output**: nothing was written but a fresh prompt.
+   2. **Still waiting**: nothing has changed yet outside the footer.
+   3. **Not found**: the change was a redraw (3 above), or the anchor cannot be found again. The
+      command says so, and goes nowhere.
+
+   Output events are clues to when the output settles, never the boundary. In the diffing mode,
+   the discarded `TerminalTextOutput` notifications and `_reportNewLines` (which "Report dynamic
+   content changes" can silence) are both heard; in notification mode, `event_UIA_notification`
+   is.
+6. **A full screen program makes no marks.** vim, less, htop, fzf and full screen menus switch to
+   the terminal's alternate screen, which has no scrollback. In Windows Terminal its text should
+   shrink to about a screen's worth while it is there; while it has, an Enter is not a
+   candidate. Phase 0 confirms that this can be seen through UIA. A status line in such a program
+   therefore never needs decision 5 at all.
+7. **A mark is validated when it is used, and one bad mark costs only itself.** A mark is kept
+   per terminal pane (the UIA element of the tab or pane, not the window handle, which tabs and
+   panes share), with a sequence number, the anchor line's text, the lines either side of it, and
+   a range where the terminal's ranges survive (phase 0). Going to it finds the anchor again: by
+   its range if that still holds the same text, else by its text and neighbours, searching from
+   where the newer mark was found. A mark found more than once, or not at all, is skipped and the
+   reader told; the others stay. A progress line overwritten in place, a pager that came and went
+   or an identical command run twice therefore spoil only the mark they touch. Marks are held in
+   memory, at most a hundred per pane, and never saved.
+8. **Marks are of two kinds, and prompts are recognised to tell them apart.** A prompt shape is
+   one this session has seen, learned from the caret's line before the first key at a fresh
+   prompt with any path in it generalised, or one of a short built-in set: PowerShell's
+   `PS <path>> `, cmd's `<drive>:\<path>>`, bash's `<user>@<host>:<path>$ `. Claude Code's
+   markers join the set only once phase 0 shows what its lines look like in the buffer.
+   1. **A command mark** is made where the line the Enter was pressed on starts with a prompt
+      shape. Only command marks are moved between by previous and next command, and only they
+      become headings in the frozen copy.
+   2. **An input mark** is made for any other Enter that decision 5 finds wrote output, such as
+      answering `npm init`'s next question or choosing from a menu that prints its result. It is
+      used only by "go to the start of the latest output", so the reader can still find what a
+      choice printed, and it never adds an entry to the list of commands.
+
+   Prompt shapes also find the commands run before the add-on listened, as boundaries weaker
+   than marks; the frozen copy's headings say which they are.
+9. **Going to a mark is a structural jump, said and shown as one.** The command moves the review
+   cursor with `api.setReviewPosition`, which by itself neither speaks nor places the line. So it
+   also speaks the destination line once, as NVDA's own `review_currentLine` does, and notes a
+   structural jump for the band, as `flowQuickNav.note` does for `h`, so `followCursor(ground=True)`
+   puts the line at the top of the band even when it was already showing lower down. Ordinary line
+   review is unchanged. Under an automatic tether braille tethers to review; under a manual focus
+   tether braille stays where it is and only speech moves. The review hold then keeps the place in
+   braille, since it holds only a terminal the band is showing; holding speech review against
+   output is not part of this plan (open question 5).
+10. **Speech and braille alike.** Every command works with speech alone and with no display.
+11. **The layout is an app layout, offered by the global plugin for terminals.** The layout host
+    asks the focused object's app module for `brlMultilineLayout`, so an overlay class alone
+    offers nothing. The host is extended to ask the focus object as well, which `TerminalReading`
+    answers. In the layout the band reads the terminal and the bottom row shows the caret's line,
+    the input, not the last line of output: they differ while output streams and in a full screen
+    program, and the input is what the row is for. While the review hold is on and output has
+    arrived below the reader, a cell at the end of that row says so.
+
+## Privacy and responsiveness
+
+Terminal text holds private commands, remote output and credentials, and the reader may not have
+chosen to keep any of it.
+
+1. The probe logs event kinds, times, lengths and whether an anchor matched, never the text, by
+   default. A switch logs text for a run made with synthetic content only.
+2. Marks keep the few lines they need, in memory, bounded, and go with the pane.
+3. Nothing reconstructs what was typed from keystrokes. The anchor is read from the terminal's
+   own text, which already shows it, and typing that is protected is never read.
+4. Terminal text placed in HTML is escaped, and NVDA's sanitiser is not turned off.
+5. Nothing heavy happens on an Enter or a keystroke: decision 4. Reading and searching the buffer
+   happen when the reader asks for a mark or a copy, where a short pause is acceptable. Phase 0
+   measures typing latency during a burst of output as well as the time to read 9,000 lines.
+
+## What is not done
+
+1. Sections inside an output, such as errors, stack traces, or Claude Code's tool calls. Patterns
+   for these are guesses until phase 0, and a wrong section is worse than none.
+2. Tables found by spacing, as in `docker ps`.
+3. Anything for the VS Code terminal, which has its own accessible buffer and command navigation
+   through shell integration.
+
+## Commands
+
+Names are provisional; gestures are decided when they are built, with Monarch bindings in the
+layered keys.
+
+1. Open the terminal's text in browse mode.
+2. Open the latest command's output in browse mode.
+3. Go to the start of the latest output. Pressed again, that command's prompt line.
+4. Previous command, next command: the review cursor to that command's prompt line.
+5. Go to the start of this command's output, from a prompt line.
+
+## Where each piece goes
+
+1. `terminalReading.py`, new: the `TerminalReading` overlay class, its scripts, the caret position
+   it keeps, and its hooks on `_reportNewLines` and `event_UIA_notification`, each passing on to
+   NVDA's own so nothing NVDA speaks changes.
+2. `terminalMarks.py`, new, NVDA free and unit tested: a pane's marks of both kinds, the
+   comparison and the three states of decision 5, finding an anchor in a buffer's lines,
+   learning prompts, and the built-in shapes. Duplicate, missing and rewritten lines, a footer
+   that changes, and a menu redrawn in place are its tests.
+3. `terminalCopy.py`, new: the frozen copy's HTML, built from lines and marks, NVDA free.
+4. `reviewHold.decideExecuteGesture`: telling `terminalMarks` about a submission and about the
+   first key at a fresh prompt.
+5. `flowQuickNav`, or a sibling, for the structural jump of decision 9.
+6. `__init__.py`: `chooseNVDAObjectOverlayClasses`. `appLayoutHost`: asking the focus object for
+   a layout, for decision 11.
+
+## Order of work
+
+1. **Phase 0, a probe**, as `spikes/terminalProbe.py`, under the rules of "Privacy and
+   responsiveness". It traces:
+   1. A physical Enter, a numpad Enter and the Monarch's braille Enter, through the decider to the
+      key delivered: one submission, one candidate, one Enter delivered, with a custom binding of
+      Enter respected.
+   2. What the caret's line holds at an Enter, read afterwards from the kept position.
+   3. What reaches `_reportNewLines`, the diffing mode's discarded notifications and the
+      notification mode's handler after it, and in what pieces; for Claude Code, how much of it is
+      the input box and status line being redrawn.
+   4. Whether a UIA range survives the buffer filling up, a resize and a pager.
+   5. Reading 9,000 lines, moving a range that far, and typing latency during a burst of output;
+      and what the copy of decision 4 costs, read once the caret is still.
+   6. Whether the alternate screen of decision 6 shows through UIA, as the text shrinking to a
+      screen's worth or otherwise.
+   7. Which of decision 5's four changes each case below produces, and where Claude Code's footer
+      and input box begin and end.
+
+   The acceptance run is small on purpose: a silent command, one that prints only `7`, two
+   identical commands, and one that keeps printing while the reader reviews an earlier one. Both
+   Windows Terminal modes, with "Report dynamic content changes" on and off. `git --no-pager log`
+   for ordinary scrollback; a paged `git log` and Claude Code separately. Then the menus:
+   PowerShell's menu completion, `git add -p`, a Claude Code choice menu, and one full screen
+   program, vim, with its status line. A pass is the right destination or an honest "not found",
+   with no command mark made for a menu choice, the caret not moved, nothing spoken twice, and
+   no Enter swallowed.
+2. **Phase 1, the frozen copy**: decision 2 and command 1, without headings.
+3. **Phase 2, marks and going to them**: decisions 3 to 9, commands 3 to 5, with prompt shapes
+   only as far as telling command marks from input marks. Hardware check:
+   the acceptance run of phase 0, in speech and on the Monarch, with the target already showing
+   halfway down the band, with no display, and under a manual focus tether.
+4. **Phase 3, headings in the copy and the latest output alone**: command 2, and headings from
+   marks.
+5. **Phase 4, prompts before the add-on listened**: the rest of decision 8, so that history can
+   be moved through, with weaker headings in the copy.
+6. **Phase 5, the layout**: decision 11.
+
+## Open questions
+
+1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already
+   proposes movement by prompt as a UIA paragraph (doc/terminal-a11y-2023.md, issue 11000). The
+   concrete case to bring them is this one: a screen reader that can get the latest command's
+   output range, or its prompt's, without changing the reader's selection. If Terminal adds it,
+   its marks replace the ones made at an Enter there.
+2. **Can `selectOutput` be used now?** It selects a command's output, and Terminal does expose its
+   selection through UIA. But it has no key by default, it needs shell integration set up, and it
+   changes the reader's selection. Probably not, but phase 0 can try it.
+3. **Does a pane's UIA element last?** Decision 7 keys marks by it. The probe should confirm it
+   stays the same while a tab is open and differs between split panes.
+4. **What does the layout's bottom row show in a full screen program?** The caret's line in vim or
+   less is not an input line. Probably the layout stands down while the terminal is in its
+   alternate screen, if that can be told from UIA.
+5. **Should the hold work for speech alone?** The hold keeps the review cursor from being dragged
+   to the caret only in a terminal the band is showing. A reader with no display reviewing output
+   loses their place to "review cursor follows system caret" as before. That is a change to the
+   review hold, not to this plan.
+6. **Should the start of output skip blank lines?** Most commands print one first. Probably, with
+   the review cursor landing on the first line that has text.
+
+## Review of the first draft
+
+A review of the first draft against NVDA's and Terminal's source changed six things:
+
+1. An Enter was to be "a key with no command", but NVDA binds Enter to `script_flush_queuedChars`
+   in the main target, and a braille Enter arrives as two gestures. Decision 3.
+2. The first output reported after an Enter was to be the boundary, but NVDA's diff can be
+   silenced or drop a lone character, Terminal drops whitespace and echo, and the next change can
+   be a new prompt, a background job or a redraw. Decision 5 reads the boundary from the buffer.
+3. A mark not found was to drop every older one. Decision 7 skips only that mark.
+4. Moving the review cursor was taken to speak the line and put it at the top of the band. It does
+   neither. Decision 9.
+5. The layout was to be offered by the overlay, which the layout host does not ask. Decision 11,
+   which also says what the bottom row shows.
+6. Privacy and responsiveness were not requirements. Their section, and decision 4.
+
+The review also moved the frozen copy ahead of command marks, since it helps with nothing proven
+about boundaries. Menus came after: an Enter that chooses from a menu, and programs with a status
+line or an input box below the caret, are decisions 5, 6 and 8.
+
+## Sources
+
+1. Terminal Access for NVDA: https://github.com/PratikP1/Terminal-Access-for-NVDA
+2. Windows Terminal shell integration:
+   https://learn.microsoft.com/en-us/windows/terminal/tutorials/shell-integration
+3. Windows Terminal's marks spec, doc/specs/#11000 - Marks/Shell-Integration-Marks.md, and its
+   accessibility plan, doc/terminal-a11y-2023.md, in https://github.com/microsoft/terminal
+4. Windows Terminal's buffer marks and UIA: src/buffer/out/Marks.hpp,
+   src/buffer/out/TextAttribute.hpp, src/types/UiaTextRangeBase.cpp and
+   src/cascadia/TerminalControl/TermControlAutomationPeer.cpp in the same repository.
+5. NVDA: NVDAObjects/behaviors.py, NVDAObjects/UIA/winConsoleUIA.py, NVDAObjects/UIA/__init__.py,
+   appModules/putty.py, braille/input/inputHandler.py, api.py, globalCommands.py, ui.py.
