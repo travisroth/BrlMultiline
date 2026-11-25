@@ -281,6 +281,10 @@ class RowLine:
 	Panning goes to these before it goes to another row, so no column is passed over. See
 	`CELLS_READ_ONE_AT_A_TIME`."""
 
+	def columns(self) -> list:
+		""":return: every column of the line in order, those not read included."""
+		return [*self.columnsBefore, *(cell.column for cell in self.cells), *self.columnsAfter]
+
 	def cellFor(self, column: int) -> LineCell | None:
 		""":return: the cell of one column, or None where the line does not show that column."""
 		return next((cell for cell in self.cells if cell.column == column), None)
@@ -621,10 +625,14 @@ class TableRowLineRegion(CursorManagerRegion):
 		return super().previousLine(start)
 
 	def _toRestOfRow(self, forward: bool) -> bool:
-		""":return: whether the caret went to a column of this row that was not read. See
+		""":return: whether the pan is answered within this row: the caret went to a column that
+		was not read, or the read was cancelled and the reader stays to try again. See
 		`goToRestOfRow`."""
 		try:
 			return goToRestOfRow(self._rowLine, forward) is not None
+		except CallCancelled:
+			log.debugWarning("BrlMultiline: going on along a table row was cancelled", exc_info=True)
+			return True
 		except Exception:
 			log.debugWarning("BrlMultiline: could not go on along a table row", exc_info=True)
 			return False
@@ -634,11 +642,12 @@ class TableRowLineRegion(CursorManagerRegion):
 
 		:param by: which way, as 1 or -1.
 		:param fromTheEnd: whether to look for its last cell rather than its first.
-		:return: whether there was a row that way with a cell in it.
+		:return: whether the pan is answered: there was a row that way with a cell in it, or a
+			read was cancelled and the reader stays where they are.
 		"""
 		line = self._rowLine
 		handle = line.handle
-		columns = [cell.column for cell in line.cells]
+		columns = line.columns()
 		if fromTheEnd:
 			columns.reverse()
 		row = handle.row + by
@@ -646,6 +655,12 @@ class TableRowLineRegion(CursorManagerRegion):
 			for column in columns:
 				try:
 					region = cellRegion(handle, row, column, live=True)
+				except CallCancelled:
+					log.debugWarning(
+						f"BrlMultiline: reading row {row} of a table was cancelled",
+						exc_info=True,
+					)
+					return True
 				except Exception:
 					log.debugWarning(f"BrlMultiline: could not read row {row} of a table", exc_info=True)
 					return False
@@ -826,12 +841,15 @@ class _ObjectRowLine:
 	def _toRestOfRow(self, forward: bool) -> bool:
 		""":return: whether the reader went to a column of this row that was not read.
 
-		Drawn again, since in a list the focus stays on the row. See `routeTo` and
-		`goToRestOfRow`.
+		Drawn again, since in a list the focus stays on the row. True too where the read was
+		cancelled, so the reader stays to try again. See `routeTo` and `goToRestOfRow`.
 		"""
 		global _column
 		try:
 			column = goToRestOfRow(self._rowLine, forward)
+		except CallCancelled:
+			log.debugWarning("BrlMultiline: going on along a list's row was cancelled", exc_info=True)
+			return True
 		except Exception:
 			log.debugWarning("BrlMultiline: could not go on along a list's row", exc_info=True)
 			return False
@@ -856,7 +874,7 @@ class _ObjectRowLine:
 		global _column
 		line = self._rowLine
 		handle = line.handle
-		columns = [cell.column for cell in line.cells]
+		columns = line.columns()
 		if fromTheEnd:
 			columns.reverse()
 		try:

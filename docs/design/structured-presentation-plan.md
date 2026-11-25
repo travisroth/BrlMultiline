@@ -3226,7 +3226,10 @@ docstring is the contract. These are the decisions behind it.
    `CELLS_READ_ONE_AT_A_TIME` (64) cells around the reader's are read one at a time.
 6. **A partly read row is panned as a whole row.** Past either end of the 64 cells read, panning
    goes to the nearest column of the same row that was not read (`goToRestOfRow`), and moves to
-   another row only once the row has been read that way.
+   another row only once the row has been read that way. It enters that row at the first or
+   last of all the line's columns (`RowLine.columns`), not of the slice that was on show. A pan
+   whose read is cancelled leaves the reader where they are, to pan again, rather than taking
+   the cancelled read for the end of the row.
 7. **A cancelled read shows NVDA's presentation, not an empty row.** Where NVDA stops waiting on
    the application (`CallCancelled`), the cells not read would show as empty places between
    bars, which reads as a row of empty cells. So the whole update falls back to NVDA's own

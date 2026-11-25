@@ -274,6 +274,32 @@ class TestPanningPastTheRow(RowLineTestCase):
 		self.assertEqual(caretCells(page), [])
 
 
+class TestPanningPastAWideRow(RowLineTestCase):
+	"""A row too wide to read whole, so only the cells around the reader's are on show."""
+
+	def _at(self, column):
+		page = Page(wideRows(), row=2, col=column)
+		self.ask(page)
+		return page, self.region(page)
+
+	def test_pastTheEndIsTheNextRowsFirstColumn(self):
+		page, region = self._at(200)
+		region.nextLine()
+		self.assertEqual(caretCells(page), [(3, 1)])
+
+	def test_pastTheStartIsTheLastColumnOfTheRowBefore(self):
+		page, region = self._at(1)
+		region.previousLine()
+		self.assertEqual(caretCells(page), [(1, 200)])
+
+	def test_aCancelledReadOfTheNextRowLeavesTheCaretThere(self):
+		page, region = self._at(200)
+		with mock.patch.object(tableRowLine, "cellRegion", side_effect=CallCancelled):
+			self.assertIsNone(region.nextLine())
+		self.assertEqual(caretCells(page), [])
+		self.assertIsNone(getattr(region, "panned", None))
+
+
 FILES = [
 	["report.docx", "09:14", "Word document"],
 	["notes.md", "11:02", "Markdown"],
@@ -792,10 +818,14 @@ class TestAWorksheetReadInOneCall(SheetRowLineTestCase):
 		self.assertEqual(len(self.built), 3)
 
 
+def wideRows():
+	""":return: three rows of 200 columns, too wide to read whole one cell at a time."""
+	return [[f"{row}.{column}" for column in range(1, 201)] for row in range(1, 4)]
+
+
 class TestAWideRowReadOneCellAtATime(SheetRowLineTestCase):
 	def test_onlyTheCellsAroundTheReadersAreRead(self):
-		wide = [[f"{row}.{column}" for column in range(1, 201)] for row in range(1, 4)]
-		self.sheet = Workbook(wide, at=(2, 150))
+		self.sheet = Workbook(wideRows(), at=(2, 150))
 		self.focus = self.sheet.cellAt(2, 150)
 		self.ask()
 		region = self.region()
@@ -803,10 +833,9 @@ class TestAWideRowReadOneCellAtATime(SheetRowLineTestCase):
 		self.assertIn("2.150", region.rawText)
 		self.assertTrue(region.rawText.startswith("2.118 | "))
 
-	def _wide(self):
-		wide = [[f"{row}.{column}" for column in range(1, 201)] for row in range(1, 4)]
-		self.sheet = Workbook(wide, at=(2, 150))
-		self.focus = self.sheet.cellAt(2, 150)
+	def _wide(self, column=150):
+		self.sheet = Workbook(wideRows(), at=(2, column))
+		self.focus = self.sheet.cellAt(2, column)
 		self.ask()
 		return self.region()
 
@@ -822,6 +851,33 @@ class TestAWideRowReadOneCellAtATime(SheetRowLineTestCase):
 		self.ask()
 		self.region().nextLine()
 		self.assertEqual(self.sheet.goneTo, [(3, 1)])
+
+	def test_panningOnFromTheRowsEndGoesToTheFirstColumnOfTheNext(self):
+		self._wide(200).nextLine()
+		self.assertEqual(self.sheet.goneTo, [(3, 1)])
+
+	def test_panningBackFromTheRowsStartGoesToTheLastColumnOfTheOneBefore(self):
+		self._wide(1).previousLine()
+		self.assertEqual(self.sheet.goneTo, [(1, 200)])
+
+	def test_aCancelledReadOfTheRestOfTheRowLeavesTheReaderThere(self):
+		region = self._wide()
+		read = tableRowLine.cellRegion
+
+		def cancelOnTheNextColumn(handle, row, column, **kwargs):
+			if (row, column) == (2, 182):
+				raise CallCancelled()
+			return read(handle, row, column, **kwargs)
+
+		with mock.patch.object(tableRowLine, "cellRegion", side_effect=cancelOnTheNextColumn):
+			region.nextLine()
+		self.assertEqual(self.sheet.goneTo, [])
+
+	def test_aCancelledReadOfTheNextRowLeavesTheReaderThere(self):
+		region = self._wide(200)
+		with mock.patch.object(tableRowLine, "cellRegion", side_effect=CallCancelled):
+			region.nextLine()
+		self.assertEqual(self.sheet.goneTo, [])
 
 
 class TestARereadCancelledAfterARowWasShown(SheetRowLineTestCase):
