@@ -71,6 +71,14 @@ class TestWhatKeepsTheHold(HoldCleared):
 		for name in ("script_braille_dots", "script_braille_enter", "script_braille_eraseLastCell"):
 			self.assertFalse(reviewHold.keepsTheHold(gestureFor(name)), name)
 
+	def test_aModifierKeyHeldDownKeepsIt(self):
+		# NVDA asks about the NVDA key on its own before the rest of a review chord arrives.
+		modifier = types.SimpleNamespace(script=None, isModifier=True)
+		self.assertTrue(reviewHold.keepsTheHold(modifier))
+
+	def test_aKeyThatIsNotAModifierStillEndsIt(self):
+		self.assertFalse(reviewHold.keepsTheHold(types.SimpleNamespace(script=None, isModifier=False)))
+
 	def test_aGestureWhoseCommandCannotBeFoundEndsIt(self):
 		class Broken:
 			@property
@@ -88,43 +96,55 @@ class TestStartingAndEndingTheHold(HoldCleared):
 			mock.patch.object(reviewHold.flowCursor, "reviewObject", return_value=self.terminal),
 			mock.patch.object(reviewHold, "isTerminal", side_effect=lambda obj: obj is self.terminal),
 			mock.patch.object(reviewHold, "_isFlowing", return_value=True),
+			mock.patch.object(reviewHold.flowCursor, "isReviewing", return_value=True),
 		]
 		for patch in patches_:
 			patch.start()
 			self.addCleanup(patch.stop)
 
 	def test_aReviewMoveInATerminalTheBandShowsHolds(self):
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(None)
 		self.assertTrue(reviewHold.isHolding(self.terminal))
 
 	def test_aReviewMoveElsewhereDoesNotHold(self):
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(None)
 		with mock.patch.object(reviewHold.flowCursor, "reviewObject", return_value=object()):
-			reviewHold.noteReaderReviewMove()
+			reviewHold.noteReaderReviewMove(None)
 		self.assertIsNone(reviewHold.held())
 
 	def test_aTerminalTheBandIsNotShowingIsNotHeld(self):
 		with mock.patch.object(reviewHold, "_isFlowing", return_value=False):
-			reviewHold.noteReaderReviewMove()
+			reviewHold.noteReaderReviewMove(None)
+		self.assertIsNone(reviewHold.held())
+
+	def test_aReviewMoveLeftOnAFocusTetherDoesNotHold(self):
+		reviewHold.noteReaderReviewMove(None)
+		with mock.patch.object(reviewHold.flowCursor, "isReviewing", return_value=False):
+			reviewHold.noteReaderReviewMove(None)
 		self.assertIsNone(reviewHold.held())
 
 	def test_theHoldIsOnlyOverItsTerminal(self):
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(None)
 		self.assertFalse(reviewHold.isHolding(object()))
 		self.assertFalse(reviewHold.isHolding(None))
 
+	def test_aModifierKeyDoesNotEndTheHold(self):
+		reviewHold.noteReaderReviewMove(None)
+		reviewHold.decideExecuteGesture(types.SimpleNamespace(script=None, isModifier=True))
+		self.assertTrue(reviewHold.isHolding(self.terminal))
+
 	def test_typingEndsTheHold(self):
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(None)
 		self.assertTrue(reviewHold.decideExecuteGesture(gestureFor(None)))
 		self.assertIsNone(reviewHold.held())
 
 	def test_aReviewKeyKeepsTheHold(self):
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(None)
 		self.assertTrue(reviewHold.decideExecuteGesture(gestureFor("script_review_previousLine")))
 		self.assertTrue(reviewHold.isHolding(self.terminal))
 
 	def test_theDeciderNeverStopsAGesture(self):
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(None)
 		with mock.patch.object(reviewHold, "keepsTheHold", side_effect=RuntimeError("broken")):
 			self.assertTrue(reviewHold.decideExecuteGesture(gestureFor(None)))
 
@@ -139,6 +159,31 @@ class TestStartingAndEndingTheHold(HoldCleared):
 			noted.assert_not_called()
 			patches._handleReviewMoveNotingTheReader(object(), shouldAutoTether=True)
 			noted.assert_called_once()
+
+
+class TestRecognisingTerminals(unittest.TestCase):
+	def setUp(self):
+		class Terminal:
+			pass
+
+		self.Terminal = Terminal
+		self.roles = types.SimpleNamespace(TERMINAL=object(), EDITABLETEXT=object())
+		for patch in (
+			mock.patch.dict(sys.modules, {"NVDAObjects.behaviors": types.SimpleNamespace(Terminal=Terminal)}),
+			mock.patch("controlTypes.Role", self.roles),
+		):
+			patch.start()
+			self.addCleanup(patch.stop)
+
+	def test_theTerminalBehaviourIsATerminal(self):
+		self.assertTrue(reviewHold.isTerminal(self.Terminal()))
+
+	def test_theTerminalRoleIsATerminal(self):
+		# Windows Terminal read by its notifications has the role and not the behaviour.
+		self.assertTrue(reviewHold.isTerminal(types.SimpleNamespace(role=self.roles.TERMINAL)))
+
+	def test_anEditIsNotATerminal(self):
+		self.assertFalse(reviewHold.isTerminal(types.SimpleNamespace(role=self.roles.EDITABLETEXT)))
 
 
 class TestHearingGestures(HoldCleared):
@@ -169,7 +214,7 @@ class TestHoldingAgainstOutput(BandUnderReview):
 			self.addCleanup(patch.stop)
 		self.assertTrue(self._start())
 		self._reviewMove(20)
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(self.handler)
 		self.assertTrue(reviewHold.isHolding(self.interceptor))
 
 	def _nvdasCaretMove(self, handler, obj, shouldAutoTether=True):
@@ -225,6 +270,21 @@ class TestHoldingAgainstOutput(BandUnderReview):
 	def test_aManualTetherToFocusEndsTheHold(self):
 		self._setTether("focus", auto=False)
 		self.assertIsNone(reviewHold.held())
+
+	def test_outputBetweenTheNVDAKeyAndTheRestOfAChordIsHeld(self):
+		reviewHold.decideExecuteGesture(types.SimpleNamespace(script=None, isModifier=True))
+		self._output(38)
+		self.assertEqual(self.handler.tether, "review")
+		self.assertEqual(self.api.getReviewPosition().index, 20)
+
+	def test_aReviewKeyUnderAFocusTetherDoesNotHold(self):
+		self._setTether("focus", auto=False)
+		self._reviewAt(19)
+		with mock.patch.dict(patches._originals, {"handleReviewMove": lambda handler, auto: None}):
+			patches._handleReviewMoveNotingTheReader(self.handler, shouldAutoTether=True)
+		self.assertIsNone(reviewHold.held())
+		self._output(38)
+		self.assertEqual(self.api.getReviewPosition().index, 38)
 
 
 if __name__ == "__main__":

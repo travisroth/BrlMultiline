@@ -10,12 +10,15 @@ automatic tether back to focus and, with "review cursor follows system caret" on
 review cursor to the caret. So a reader reviewing output loses their place once a line. The hold
 stops both while the reader is reading:
 
-1. A review move the reader makes in a terminal the flow band is showing starts it: a review
-   command, a pan, a routing press. `noteReaderReviewMove` hears these from `handleReviewMove`.
+1. A review move the reader makes under a review tether, in a terminal the flow band is showing,
+   starts it: a review command, a pan, a routing press. `noteReaderReviewMove` hears these from
+   `handleReviewMove`.
 2. While it holds, `patches` keeps a caret move in the held terminal from changing the tether or
    moving the review cursor. See `isHolding`.
 3. Any gesture that is not reading ends it, so typing, or any other command, gives NVDA its caret
    back. `keepsTheHold` says which are reading. A change of tether to focus ends it too.
+
+The hold is a braille one: under a focus tether NVDA's own behaviour stands.
 
 See docs/design/review-flow-plan.md, decision 8.
 """
@@ -73,13 +76,15 @@ def end() -> None:
 	_held = None
 
 
-def noteReaderReviewMove() -> None:
+def noteReaderReviewMove(handler) -> None:
 	"""Answer a review move the reader made, holding their place if it is in a terminal the band shows.
 
-	A move anywhere else ends the hold.
+	A move anywhere else, or one that left braille tethered to focus, ends the hold.
+
+	:param handler: NVDA's braille handler, after it has answered the move.
 	"""
 	global _held
-	obj = flowCursor.reviewObject()
+	obj = flowCursor.reviewObject() if flowCursor.isReviewing(handler) else None
 	if obj is not None and isTerminal(obj) and _isFlowing(obj):
 		if _held is None:
 			log.debug("BrlMultiline: holding the review position against output")
@@ -89,12 +94,24 @@ def noteReaderReviewMove() -> None:
 
 
 def isTerminal(obj) -> bool:
-	""":return: whether an object is a terminal, by NVDA's own `Terminal` behaviour."""
+	""":return: whether an object is a terminal, by NVDA's `Terminal` behaviour or the terminal role.
+
+	The role, for Windows Terminal read by its notifications, whose overlay class does not have
+	the behaviour.
+	"""
 	try:
 		from NVDAObjects.behaviors import Terminal
+
+		if isinstance(obj, Terminal):
+			return True
 	except ImportError:
+		pass
+	try:
+		import controlTypes
+
+		return getattr(obj, "role", None) == controlTypes.Role.TERMINAL
+	except Exception:
 		return False
-	return isinstance(obj, Terminal)
 
 
 def _isFlowing(obj) -> bool:
@@ -120,9 +137,12 @@ def keepsTheHold(gesture) -> bool:
 	"""Whether a gesture is the reader reading, which keeps the hold on.
 
 	:param gesture: the gesture NVDA is about to execute.
-	:return: whether its command is a reading command. A gesture with no command, such as typing,
-		is not.
+	:return: whether its command is a reading command, or it is a modifier key held down, which
+		has no command until the rest of the chord arrives. Any other gesture with no command,
+		such as typing, is not.
 	"""
+	if getattr(gesture, "isModifier", False):
+		return True
 	try:
 		script = gesture.script
 	except Exception:

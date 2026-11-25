@@ -215,10 +215,6 @@ class FlowRegion(CursorOnlyWhereTheReaderIs):
 		block follows the control's live reading unit.
 		"""
 
-		self._routedTo = None
-		"""Where the last `_setCursor` put this region, so routing can tell a move from an
-		activation."""
-
 		self.unit = None
 		"""The reading unit this block is, when the source has chosen one. None keeps NVDA's.
 
@@ -294,7 +290,6 @@ class FlowRegion(CursorOnlyWhereTheReaderIs):
 
 	def _setCursor(self, info) -> None:
 		self._position = info.copy()
-		self._routedTo = info
 		if self.live:
 			if flowCursor.isReviewingNow():
 				# The reader is following the review cursor, so it is the cursor that moves,
@@ -411,21 +406,16 @@ class FlowRegion(CursorOnlyWhereTheReaderIs):
 		"""Route as NVDA does, and under a review tether move the caret too if NVDA's setting says.
 
 		NVDA's routing moves this region's cursor through `_setCursor`, which under a review tether
-		is the review cursor; `ReviewTextInfoRegion` moves the caret after it on the same rule. A
-		press on the cursor activates instead, and moves nothing.
+		is the review cursor, or activates where the press is on the cursor. `ReviewTextInfoRegion`
+		then moves the caret to the press in either case, on NVDA's setting, and so does this.
 		"""
-		self._routedTo = None
+		target = info.copy()
 		super()._routeToTextInfo(info)
-		if (
-			self.live
-			and self._routedTo is not None
-			and flowCursor.isReviewingNow()
-			and flowCursor.shouldRoutingMoveCaret()
-		):
+		if self.live and flowCursor.isReviewingNow() and flowCursor.shouldRoutingMoveCaret():
 			try:
 				# The region class's own, as `takeCursor` uses: a browse mode block moves its
 				# cursor differently from an edit's.
-				super(FlowRegion, self)._setCursor(self._routedTo)
+				super(FlowRegion, self)._setCursor(target)
 			except Exception:
 				log.debugWarning(f"Could not move the caret after routing in {self!r}", exc_info=True)
 

@@ -316,14 +316,22 @@ class TestMovingTheReviewCursor(BandUnderReview):
 		self.assertEqual(self.interceptor.caretIndex, 22)
 		self.assertEqual(self.interceptor.caretOffset, 3)
 
-	def test_routingOntoTheReviewCursorActivatesAndMovesNothing(self):
+	def test_routingOntoTheReviewCursorActivatesAndLeavesTheCaret(self):
+		self.reviewMovesBack.clear()
+		region = self._routeInto(20)
+		self.assertEqual(self.reviewMovesBack, [])
+		self.assertEqual(self.interceptor.caretIndex, 0)
+		self.assertIsNotNone(getattr(region, "activated", None))
+
+	def test_routingOntoTheReviewCursorMovesTheCaretWhereNVDASaysItShould(self):
+		# As `ReviewTextInfoRegion` does: it activates, then moves the caret on NVDA's setting.
 		from brlMultiline import flowCursor
 
 		self.reviewMovesBack.clear()
 		with mock.patch.object(flowCursor, "shouldRoutingMoveCaret", return_value=True):
 			region = self._routeInto(20)
 		self.assertEqual(self.reviewMovesBack, [])
-		self.assertEqual(self.interceptor.caretIndex, 0)
+		self.assertEqual(self.interceptor.caretIndex, 20)
 		self.assertIsNotNone(getattr(region, "activated", None))
 
 	def test_underAFocusTetherAPanStillMovesTheCaret(self):

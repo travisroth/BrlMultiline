@@ -9,9 +9,12 @@ Read [spatial-reading-plan.md](spatial-reading-plan.md) first, and
 [flow-last-region-audit.md](flow-last-region-audit.md), whose "Review tether" item this plan
 answers.
 
-Status: every phase built, phases 1 to 3 confirmed on hardware, phase 4 built and unit tested,
-not yet tried on hardware. "What happens today"
-describes the flow before phase 1.
+Status: every phase built and confirmed on hardware, on the Monarch. Four changes made after
+review are unit tested only: the hold recognising Windows Terminal read by its notifications, a
+held modifier key keeping the hold, the hold starting only under a review tether, and routing on
+the review cursor moving the caret on NVDA's setting. Still to check on hardware: Windows
+Terminal with Advanced settings, "Speak new text in Windows Terminal via", set to notifications.
+"What happens today" describes the flow before phase 1.
 
 ## What happens today
 
@@ -84,7 +87,7 @@ review tether.
    is now under a focus tether. A routing press sets the review position where it lands, and
    moves the caret only when NVDA's "move system caret when routing review cursor" setting says
    so, through NVDA's `_routingShouldMoveSystemCaret`, as `ReviewTextInfoRegion` does. A press on
-   the cursor activates, as NVDA's does.
+   the cursor activates, and then moves the caret there on the same setting, as NVDA's does.
 7. **Moving the review cursor must not send the flow round again.** `api.setReviewPosition`
    calls `handleReviewMove` itself, which marks the active block and reaches `followCursor`. The
    move first updates `_reviewMark`, so that pass finds nothing to follow and the window stays
@@ -172,7 +175,7 @@ review tether.
    the output and pan; confirm the display and the review cursor hold while output arrives, the
    next review key moves on from where the reader was, and a keystroke returns the display to the
    prompt. Also type on the Monarch's braille keyboard while held, which should end the hold too.
-   Built: see "Phase 4 as built".
+   Built: see "Phase 4 as built". Confirmed on the Monarch.
 
 ## Phase 4 as built
 
@@ -182,12 +185,16 @@ gesture that is not reading ends it. All of it is in `reviewHold.py` and three p
 
 1. **What starts it.** `patches._handleReviewMoveNotingTheReader` wraps NVDA's
    `handleReviewMove` and, when it was called with an automatic tether allowed, calls
-   `reviewHold.noteReaderReviewMove`. Review commands, object navigation and
+   `reviewHold.noteReaderReviewMove`. That flag only allows a tether, so the hold starts only if
+   NVDA left braille tethered to review; a review key under a manual focus tether leaves NVDA's
+   behaviour alone. Review commands, object navigation and
    `api.setReviewPosition` call it that way, so a review key, a pan and a routing press (phase 3
    moves the review cursor through `setReviewPosition`) all start or renew the hold; the review
    cursor following the caret does not (phase 0, third run, item 3). The hold is over the review
-   position's object, and only if that object has NVDA's `Terminal` behaviour and the band is
-   reading it. A reader's review move anywhere else ends the hold.
+   position's object, and only if that object is a terminal and the band is reading it. A
+   terminal is an object with NVDA's `Terminal` behaviour, or with the terminal role, which is
+   how Windows Terminal read by its notifications is marked: that overlay class lacks the
+   behaviour. A reader's review move anywhere else ends the hold.
 2. **What it stops.** `patches._handleCaretMoveHoldingReview` calls NVDA's `handleCaretMove` with
    `shouldAutoTether=False` for a caret move in the held terminal, so the tether stays on review
    and NVDA does nothing more with it. `patches._reviewCaretMoveHoldingReview` wraps
@@ -200,7 +207,9 @@ gesture that is not reading ends it. All of it is in `reviewHold.py` and three p
    since it only notices, and ends the hold for any gesture `keepsTheHold` does not recognise as
    reading: scripts named `review_` or `navigatorObject_`, the add-on's `scroll` and
    `flowPanLines` commands, and of NVDA's braille commands only those that read the display
-   (`READING_BRAILLE`). A key with no command is typing and ends it; so do braille keyboard
+   (`READING_BRAILLE`). A modifier held down keeps it, since NVDA asks about the NVDA key on its
+   own before the rest of a review chord arrives. Any other key with no command is typing and
+   ends it; so do braille keyboard
    typing (`braille_dots` and its kin), `braille_toFocus` and every other command. A change of
    tether to focus ends it too, in `_setTetherTellingTheBand`. Once it ends, NVDA's next caret move
    is handled as NVDA always does, so the band returns to the prompt.
@@ -235,7 +244,8 @@ moved the band and left the review cursor, so the next review command brought th
    routing and its line commands reach, moves the review cursor under a review tether instead of
    the caret. `FlowRegion._routeToTextInfo` then moves the caret as well when NVDA's own
    `_routingShouldMoveSystemCaret` says so, through `flowCursor.shouldRoutingMoveCaret`, which is
-   the rule `ReviewTextInfoRegion` follows; a press on the cursor activates and moves nothing. A
+   the rule `ReviewTextInfoRegion` follows. A press on the cursor activates, and then moves the
+   caret on the same rule, as NVDA's does. A
    caret moved this way under an automatic tether takes the tether back to focus, as it does in
    NVDA.
 4. **Content updates needed nothing new (decision 5).** A re-read that is not a review move finds
@@ -437,8 +447,8 @@ Phase 0 is done, apart from conhost and screen review.
    asks before every gesture it executes, keyboard and braille display alike, including a key
    with no command that then passes through to the application. Keys NVDA sends itself do not
    go through it. It is asked once per gesture, not per caret move, so it costs nothing while
-   output arrives. See "Phase 4 as built". Still to check on hardware: output arriving between
-   two keystrokes is held.
+   output arrives. See "Phase 4 as built". Confirmed on the Monarch with output arriving
+   while the reader reviewed.
 6. **Should putting the review cursor back be an option?** Decision 8 undoes NVDA's "review
    cursor follows system caret" while the hold lasts, in a terminal only. That is the point of the
    hold, but it overrides a setting the reader chose. If a reader wants NVDA's behaviour, the

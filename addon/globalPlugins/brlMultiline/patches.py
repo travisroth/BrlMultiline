@@ -327,13 +327,14 @@ def _handleReviewMoveNotingTheReader(self: BrailleHandler, shouldAutoTether: boo
 
 	A review command, object navigation and `api.setReviewPosition` call this with an automatic
 	tether allowed; NVDA's own moves, the review cursor following the caret among them, do not.
-	See `reviewHold.noteReaderReviewMove`.
+	The flag only allows a tether, so the hold asks what NVDA left braille tethered to. See
+	`reviewHold.noteReaderReviewMove`.
 	"""
 	_originals["handleReviewMove"](self, shouldAutoTether)
 	if not shouldAutoTether:
 		return
 	try:
-		reviewHold.noteReaderReviewMove()
+		reviewHold.noteReaderReviewMove(self)
 	except Exception:
 		log.debugWarning("Could not note a review move for the review hold", exc_info=True)
 
