@@ -6,14 +6,14 @@
 """What an Enter in a terminal did, the marks it leaves, and finding them in the text again.
 
 NVDA free: everything here works on lists of lines. See docs/design/terminal-plan.md, decisions 3
-and 5 to 8.
+and 5 to 8, and "How phase 2 is built".
 """
 
 from __future__ import annotations
 
-import bisect
 import enum
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
@@ -30,6 +30,14 @@ CONTEXT_WITH_TEXT = 2
 """How many of those lines must have text; more are kept, up to `MAX_CONTEXT_LINES`, until they do."""
 
 MAX_CONTEXT_LINES = 10
+
+SCREEN_LINES = 200
+"""The most lines a full screen program's screen is taken to have. Where the copy's top has scrolled
+out of text this short, it is a screen scrolling, not a scrollback buffer dropping its oldest lines
+to make room for output; see `Pane.settle`."""
+
+FOLLOWING_LINES = 1
+"""How many lines of its output a mark keeps, to be told from a quoted copy of the lines above it."""
 
 ENTER_KEYS = frozenset({"enter", "numpadenter"})
 SUBMITTING_SCRIPTS = frozenset({"script_flush_queuedChars"})
@@ -50,6 +58,8 @@ PROMPT_SHAPES = tuple(
 after any number of the prefixes an environment or a remote session puts in front: conda's or a
 virtual environment's `(base) `, and PowerShell remoting's `[server]: `."""
 
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
 
 class Change(enum.Enum):
 	"""What changed between a copy taken before an Enter and the same lines once output settled."""
@@ -58,7 +68,7 @@ class Change(enum.Enum):
 	WRITTEN_AFTER = "written after the anchor"
 	INSERTED_ABOVE = "inserted above the caret's region"
 	CHANGED_IN_PLACE = "changed in place"
-	BELOW_ONLY = "only below the caret"
+	BELOW_ONLY = "only the caret's line and below"
 
 
 class Outcome(enum.Enum):
@@ -84,11 +94,14 @@ class Copy:
 	lines: tuple[str, ...]
 	anchor: int
 	"""The index in `lines` of the caret's line."""
+	generation: int = 0
+	"""How many Enters the pane had seen when it was taken. A copy older than the Enter before the
+	one being judged shows that Enter's line, not this one's, and is not used."""
 
 
 @dataclass(frozen=True)
 class Mark:
-	"""Where an Enter's output started, kept as the lines above it."""
+	"""Where an Enter's output started, kept as the lines either side of that place."""
 
 	sequence: int
 	"""Counts up from 1 in each pane; 0 for a command found by its prompt alone."""
@@ -99,6 +112,8 @@ class Mark:
 	"""Where the Enter's line is, relative to the start of the output: -1 at a shell, where the
 	output follows it; 0 where the output starts by showing the reader's input again."""
 	hasOutput: bool
+	following: tuple[str, ...] = ()
+	"""The first lines of the output, where there was output when the mark was made."""
 
 
 @dataclass(frozen=True)
@@ -120,43 +135,85 @@ def splitLines(text: str) -> list[str]:
 	:param text: the terminal's text as NVDA reads it.
 	:return: its lines, one more than the line ends in it.
 	"""
-	return [line.rstrip() for line in re.split(r"\r\n|\r|\n", text)]
+	return [line.rstrip() for line in _LINE_END.split(text)]
 
 
 def rawLines(text: str) -> list[str]:
 	""":return: the lines `splitLines` makes of a terminal's text, with their padding left on."""
-	return re.split(r"\r\n|\r|\n", text)
+	return _LINE_END.split(text)
+
+
+def charCells(char: str) -> int:
+	""":return: how many cells a character takes in a terminal: two for a wide one, such as most CJK
+	and emoji, none for a combining mark or a joiner, one otherwise."""
+	if unicodedata.combining(char) or unicodedata.category(char) in ("Mn", "Me", "Cf"):
+		return 0
+	return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
+def cells(text: str) -> int:
+	""":return: how many cells a stretch of text takes. See `charCells`."""
+	return sum(charCells(char) for char in text)
 
 
 def rowWidth(lines) -> int | None:
 	"""The terminal's width in cells, from the padding its rows carry.
 
 	Windows Terminal pads each row to the width, and puts no line end between the rows of a line
-	that wraps, so its line unit counts rows where the text counts lines. See "How phase 2 is
-	built" in docs/design/terminal-plan.md.
+	that wraps, so its line unit counts rows where the text counts lines. Rows are measured in
+	cells, since a wide character takes two. See "How phase 2 is built" in
+	docs/design/terminal-plan.md.
 
 	:param lines: the lines from `rawLines`.
-	:return: the commonest length of a line, where it is shared by more than one; else None.
+	:return: the commonest width of a line, where it is shared by more than one; else None.
 	"""
-	lengths = Counter(len(line) for line in lines if line)
-	if not lengths:
+	widths = Counter(cells(line) for line in lines if line)
+	if not widths:
 		return None
-	width, count = lengths.most_common(1)[0]
+	width, count = widths.most_common(1)[0]
 	return width if count > 1 else None
 
 
-def rowsOf(lines, width: int | None) -> list[int]:
-	""":return: how many rows each line takes, by its padded length; one each where the width is unknown."""
+def splitRows(line: str, width: int | None) -> list[str]:
+	"""Split a line into the rows it takes, without their padding.
+
+	A wide character that does not fit at the end of a row starts the next one, as Windows Terminal
+	places it.
+
+	:param line: a line from `rawLines`.
+	:param width: the terminal's width, or None where it is not known.
+	:return: at least one row.
+	"""
 	if not width:
-		return [1] * len(lines)
-	return [max(1, -(-len(line) // width)) for line in lines]
+		return [line.rstrip()]
+	rows = []
+	current = []
+	used = 0
+	for char in line:
+		size = charCells(char)
+		if used + size > width and current:
+			rows.append("".join(current))
+			current = []
+			used = 0
+		current.append(char)
+		used += size
+	rows.append("".join(current))
+	rows = [row.rstrip() for row in rows]
+	# Padding that filled a row exactly and spilled into a blank one is not a row of its own.
+	while len(rows) > 1 and not rows[-1]:
+		rows.pop()
+	return rows
+
+
+def rowsOf(lines, width: int | None) -> list[int]:
+	""":return: how many rows each line takes; one each where the width is unknown."""
+	return [len(splitRows(line, width)) for line in lines]
 
 
 def rowText(line: str, width: int | None, row: int) -> str:
 	""":return: what one row of a line says, without its padding."""
-	if not width:
-		return line.rstrip() if row == 0 else ""
-	return line[row * width : (row + 1) * width].rstrip()
+	rows = splitRows(line, width)
+	return rows[row] if 0 <= row < len(rows) else ""
 
 
 def withoutTrailingBlanks(lines) -> list[str]:
@@ -196,23 +253,28 @@ def isSubmission(gesture) -> bool:
 def compare(before, anchor: int, after) -> tuple[Change, int | None]:
 	"""Which of decision 5's changes lies between two readings of the same stretch of lines.
 
+	Where the lines above the caret's are the same, output counts as written after the caret's line
+	only where nothing was below it: with a footer, such as a status line or the bottom of an input
+	box, a change there is never output, even where it makes the text grow.
+
 	:param before: the lines before the Enter.
 	:param anchor: the index in `before` of the caret's line at the Enter.
 	:param after: the lines from the same start, once the output settled.
 	:return: the change, and the index in `after` where its output starts, or None.
 	"""
+	if list(after) == list(before):
+		return Change.UNCHANGED, None
 	common = 0
 	for old, new in zip(before, after):
 		if old != new:
 			break
 		common += 1
 	grew = len(after) > len(before)
-	# Only the lines above the anchor must be the same: the Enter may rewrite its own line.
-	if list(after) == list(before):
-		return Change.UNCHANGED, None
-	if common >= anchor and grew:
-		return Change.WRITTEN_AFTER, anchor + 1
-	if common > anchor:
+	footer = len(before) - anchor - 1
+	# The Enter may rewrite its own line, so only the lines above it must be the same.
+	if common >= anchor:
+		if footer <= 0 and grew:
+			return Change.WRITTEN_AFTER, anchor + 1
 		return Change.BELOW_ONLY, None
 	if grew:
 		return Change.INSERTED_ABOVE, common
@@ -257,24 +319,31 @@ def locate(before, anchor: int, lines, probe: int = 3) -> int | None:
 	return None
 
 
-def promptCommands(lines) -> list[Placed]:
+def promptCommands(lines, before: int | None = None) -> list[Placed]:
 	"""The commands that can be seen by their prompt alone, such as those run before the add-on was
 	watching. See decision 8.
 
 	A line that starts with a prompt shape and has a command after it counts where another prompt
-	follows it, which says the command was submitted; the line being typed on does not.
+	follows it, which says the command was submitted; the line being typed on does not. These are
+	guesses: a quoted transcript looks the same.
 
 	:param lines: all the terminal's lines.
+	:param before: only lines above this one; all where None.
 	:return: each as a mark with sequence 0, its output on the next line, oldest first.
 	"""
+	stop = len(lines) if before is None else before
 	prompts = [index for index, line in enumerate(lines) if promptEnd(line) is not None]
 	found = []
-	for index, following in zip(prompts, prompts[1:]):
+	for index, following in zip(prompts, [*prompts[1:], None]):
+		if index >= stop:
+			break
+		if following is None and before is None:
+			break
 		line = lines[index]
 		end = promptEnd(line)
 		if end is None or not line[end:].strip():
 			continue
-		hasOutput = any(lines[index + 1 : following])
+		hasOutput = any(lines[index + 1 : min(following, stop) if following is not None else stop])
 		mark = Mark(0, MarkKind.COMMAND, (), -1, hasOutput)
 		found.append(Placed(mark, index + 1, index))
 	return found
@@ -300,6 +369,7 @@ class Pane:
 		self.marks: list[Mark] = []
 		self._outcomeBefore = Outcome.NONE
 		self._sequence = 0
+		self._submissions = 0
 
 	def keepCopy(self, lines, anchor: int) -> None:
 		"""Keep the lines around the caret, for the next Enter to be compared with.
@@ -311,39 +381,58 @@ class Pane:
 		if not lines:
 			self.copy = None
 			return
-		self.copy = Copy(tuple(lines), min(max(0, anchor), len(lines) - 1))
+		self.copy = Copy(tuple(lines), min(max(0, anchor), len(lines) - 1), self._submissions)
 
-	def enterPressed(self) -> None:
-		"""Start waiting for an Enter's output, compared with the latest copy."""
+	def enterPressed(self, lines=None) -> None:
+		"""Start waiting for an Enter's output, compared with the latest copy.
+
+		An Enter still waiting is judged first, on the lines as they are, so each keeps its own copy.
+		The latest copy is used only where it was taken after the Enter before this one; an older one
+		shows that Enter's line, and this one is not found rather than given its output.
+
+		:param lines: all the terminal's lines now, to judge an Enter still waiting; where None, that
+			Enter is dropped.
+		"""
+		if self.pending is not None and lines is not None:
+			self.settle(lines, final=True)
 		if self.pending is None:
 			self._outcomeBefore = self.outcome
-		self.pending = self.copy
-		self.outcome = Outcome.WAITING if self.copy is not None else Outcome.NOT_FOUND
+		self._submissions += 1
+		copy = self.copy
+		if copy is None or copy.generation < self._submissions - 1:
+			self.pending = None
+			self.outcome = Outcome.NOT_FOUND
+			return
+		self.pending = copy
+		self.outcome = Outcome.WAITING
 
-	def settle(self, lines) -> Outcome:
+	def settle(self, lines, final: bool = False) -> Outcome:
 		"""Judge what the waiting Enter did, from the terminal's lines now, and mark it if it wrote output.
 
+		Until `final`, a change that is not output, or a copy that cannot be found, keeps the Enter
+		waiting, since a slow command may not have printed yet. Then a redraw, or a copy that cannot
+		be found, is not found; a change below the caret still waits, for output that may come.
+
 		:param lines: all the terminal's lines.
-		:return: the outcome, which stays `WAITING` while nothing outside the caret's footer changed.
+		:param final: whether this is the last judgement made without more output arriving.
+		:return: the outcome.
 		"""
 		copy = self.pending
 		if copy is None:
 			return self.outcome
 		lines = withoutTrailingBlanks(lines)
 		at = locate(copy.lines, copy.anchor, lines)
-		if at is None:
-			return self._finish(Outcome.NOT_FOUND)
-		lost = max(0, -at)
+		lost = max(0, -at) if at is not None else 0
 		anchor = copy.anchor - lost
-		if anchor < 0:
-			return self._finish(Outcome.NOT_FOUND)
+		if at is None or anchor < 0 or (lost and len(lines) <= SCREEN_LINES):
+			return self._finish(Outcome.NOT_FOUND) if final else self.outcome
 		before = copy.lines[lost:]
 		offset = max(0, at)
 		change, start = compare(before, anchor, lines[offset:])
 		if change in (Change.UNCHANGED, Change.BELOW_ONLY):
 			return self.outcome
 		if change is Change.CHANGED_IN_PLACE or start is None:
-			return self._finish(Outcome.NOT_FOUND)
+			return self._finish(Outcome.NOT_FOUND) if final else self.outcome
 		outputAt = offset + start
 		if change is Change.WRITTEN_AFTER:
 			enterLine = lines[outputAt - 1]
@@ -353,14 +442,14 @@ class Pane:
 				self.pending = None
 				self.outcome = self._outcomeBefore
 				return self.outcome
-			footer = len(before) - anchor - 1
-			body = lines[outputAt : len(lines) - footer] if footer else lines[outputAt:]
+			body = lines[outputAt:]
 			if body and promptEnd(body[-1]) is not None:
 				body = body[:-1]
 			kind = MarkKind.COMMAND if end is not None else MarkKind.INPUT
-			mark = self._makeMark(lines, outputAt, kind, -1, any(body))
+			mark = self._makeMark(lines, outputAt, kind, -1, body)
 		else:
-			mark = self._makeMark(lines, outputAt, MarkKind.INPUT, 0, True)
+			inserted = len(lines) - offset - len(before)
+			mark = self._makeMark(lines, outputAt, MarkKind.INPUT, 0, lines[outputAt : outputAt + inserted])
 		if mark is None:
 			return self._finish(Outcome.NOT_FOUND)
 		self.marks.append(mark)
@@ -372,14 +461,7 @@ class Pane:
 		self.outcome = outcome
 		return outcome
 
-	def _makeMark(
-		self,
-		lines,
-		outputAt: int,
-		kind: MarkKind,
-		promptOffset: int,
-		hasOutput: bool,
-	) -> Mark | None:
+	def _makeMark(self, lines, outputAt: int, kind: MarkKind, promptOffset: int, body) -> Mark | None:
 		count = CONTEXT_LINES
 		while (
 			count < MAX_CONTEXT_LINES
@@ -389,15 +471,19 @@ class Pane:
 		context = tuple(lines[max(0, outputAt - count) : outputAt])
 		if not any(context):
 			return None
+		hasOutput = any(body)
+		following = tuple(body[:FOLLOWING_LINES]) if hasOutput else ()
 		self._sequence += 1
-		return Mark(self._sequence, kind, context, promptOffset, hasOutput)
+		return Mark(self._sequence, kind, context, promptOffset, hasOutput, following)
 
 	def placeAll(self, lines) -> list[Placed]:
 		"""Find every mark in the terminal's lines now. See decision 7.
 
-		The newest is looked for first; each older one is looked for above where the newer was found,
-		nearest it first, which tells apart identical commands run one after another. A mark not found
-		is left out and the others are still looked for.
+		A mark is where its lines above and its first lines of output both match. The newest is looked
+		for first, and each older one above where the newer was found, nearest it first, which tells
+		apart identical commands run one after another. Where more places match than there are marks
+		that look the same, such as where a transcript quotes them, those marks are not found rather
+		than guessed at. A mark not found is left out and the others are still looked for.
 
 		:param lines: all the terminal's lines.
 		:return: the marks found, oldest first.
@@ -406,42 +492,54 @@ class Pane:
 		for index, line in enumerate(lines):
 			if line:
 				where.setdefault(line, []).append(index)
+		places: dict[tuple, list[int]] = {}
+		alike = Counter((mark.context, mark.following) for mark in self.marks)
 		placed: list[Placed] = []
 		bound = len(lines) + 1
 		for mark in reversed(self.marks):
-			outputAt = self._find(mark, lines, where, bound)
-			if outputAt is None:
+			evidence = (mark.context, mark.following)
+			if evidence not in places:
+				places[evidence] = self._places(mark, lines, where)
+			alike[evidence] -= 1
+			candidates = [outputAt for outputAt in places[evidence] if outputAt < bound]
+			if not candidates or len(candidates) > alike[evidence] + 1:
 				continue
+			outputAt = candidates[-1]
 			placed.append(Placed(mark, outputAt, outputAt + mark.promptOffset))
 			bound = outputAt
 		placed.reverse()
 		return placed
 
 	@staticmethod
-	def _find(mark: Mark, lines, where: dict[str, list[int]], bound: int) -> int | None:
-		""":return: the start of a mark's output nearest above `bound`, or None."""
+	def _places(mark: Mark, lines, where: dict[str, list[int]]) -> list[int]:
+		""":return: every start of output where a mark's lines either side match, in order."""
 		size = len(mark.context)
 		key = next(((offset, line) for offset, line in enumerate(mark.context) if line), None)
 		if key is None:
-			return None
+			return []
 		offset, line = key
-		candidates = where.get(line, [])
-		# The context ends just above the output, so its keyed line is at `outputAt - size + offset`.
-		limit = bisect.bisect_left(candidates, bound - size + offset)
-		for index in reversed(candidates[:limit]):
+		found = []
+		for index in where.get(line, []):
 			start = index - offset
-			if start < 0:
+			outputAt = start + size
+			if start < 0 or tuple(lines[start:outputAt]) != mark.context:
 				continue
-			if tuple(lines[start : start + size]) == mark.context:
-				return start + size
-		return None
+			if tuple(lines[outputAt : outputAt + len(mark.following)]) != mark.following:
+				continue
+			found.append(outputAt)
+		return found
 
 	def everything(self, lines) -> list[Placed]:
-		""":return: the marks found, and the commands found by their prompt alone where no mark is,
-		in the order of their lines."""
+		"""The marks found, and above the oldest of them the commands found by their prompt alone.
+
+		Below the oldest mark every Enter was watched, so a prompt there with no mark is a quoted one or
+		one whose output was not found, and is not offered as a command.
+
+		:return: in the order of their lines.
+		"""
 		placed = self.placeAll(lines)
-		taken = {item.promptAt for item in placed}
-		placed.extend(item for item in promptCommands(lines) if item.promptAt not in taken)
+		limit = placed[0].promptAt if placed else None
+		placed.extend(promptCommands(lines, before=limit) if placed else promptCommands(lines))
 		placed.sort(key=lambda item: item.promptAt)
 		return placed
 

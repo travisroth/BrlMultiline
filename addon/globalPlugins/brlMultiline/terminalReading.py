@@ -134,13 +134,14 @@ def stop() -> None:
 	_panes.clear()
 
 
-def _restart(name: str, milliseconds: int, function, *args) -> None:
-	_cancel(name)
-	_timers[name] = wx.CallLater(milliseconds, function, *args)
+def _restart(name: str, obj, milliseconds: int, function, *args) -> None:
+	"""Start one of a pane's timers again, so each pane's copy and Enter are timed apart."""
+	_cancel(name, obj)
+	_timers[(name, paneKey(obj))] = wx.CallLater(milliseconds, function, obj, *args)
 
 
-def _cancel(name: str) -> None:
-	timer = _timers.pop(name, None)
+def _cancel(name: str, obj) -> None:
+	timer = _timers.pop((name, paneKey(obj)), None)
 	if timer is not None:
 		timer.Stop()
 
@@ -198,7 +199,9 @@ def lineAt(obj, raw: str, lines: list[str], index: int):
 
 	The line unit counts rows, so the rows each line takes are worked out from the padding (see
 	`terminalMarks.rowWidth`), and the move is made from whichever end of the text is nearer. Where
-	it lands on the wrong row, the rows either side are tried.
+	it lands on the wrong row, the rows either side are tried. Where the row above does not read as
+	expected, as where its characters' widths were misjudged, a row nearby that says the line is
+	taken once the text before it shows it is that line.
 
 	:return: the position, or None where the line cannot be reached.
 	"""
@@ -209,11 +212,15 @@ def lineAt(obj, raw: str, lines: list[str], index: int):
 	total = sum(counts)
 	expected = terminalMarks.rowText(padded[index], width, 0)
 	above = terminalMarks.rowText(padded[index - 1], width, counts[index - 1] - 1) if index else None
+	nearby: list = []
 
 	def isThere(info) -> bool:
 		if _rowSays(info, 0) != expected:
 			return False
-		return above is None or _rowSays(info, -1) == above
+		if above is None or _rowSays(info, -1) == above:
+			return True
+		nearby.append(info)
+		return False
 
 	starts = []
 	try:
@@ -239,6 +246,9 @@ def lineAt(obj, raw: str, lines: list[str], index: int):
 					return info
 		except Exception:
 			log.debugWarning("BrlMultiline: could not move to a terminal line", exc_info=True)
+	for info in nearby:
+		if lineIndex(obj, info) == index:
+			return info
 	return None
 
 
@@ -263,6 +273,8 @@ def jumpTo(obj, raw: str, lines: list[str], index: int) -> None:
 		return
 	flowQuickNav.note(JUMP_ITEM_TYPE)
 	if not api.setReviewPosition(info):
+		# So the next ordinary move is not taken for this jump.
+		flowQuickNav.forget()
 		return
 	line = info.copy()
 	line.expand(textInfos.UNIT_LINE)
@@ -274,7 +286,7 @@ def jumpTo(obj, raw: str, lines: list[str], index: int) -> None:
 
 def noteCaret(obj) -> None:
 	"""The caret moved or the terminal gained focus: copy the lines around it once it is still."""
-	_restart("copy", CARET_SETTLE_MS, takeCopy, obj)
+	_restart("copy", obj, CARET_SETTLE_MS, takeCopy)
 	noteOutput(obj)
 
 
@@ -288,24 +300,41 @@ def takeCopy(obj) -> None:
 	paneOf(obj).keepCopy(lines, anchor)
 
 
-def noteSubmission() -> None:
-	"""On the main thread, after an Enter that submits: wait for its output, if the focus is a terminal."""
-	focus = api.getFocusObject()
-	if not isinstance(focus, TerminalReading):
+def noteSubmission(obj) -> None:
+	"""On the main thread, after an Enter that submits: wait for its output, if it was in a terminal.
+
+	:param obj: the focus when the key was pressed, which is the pane it went to even where the focus
+		has moved since.
+	"""
+	if not isinstance(obj, TerminalReading):
 		return
-	paneOf(focus).enterPressed()
-	_restart("settle", OUTPUT_SETTLE_MS, settle, focus)
-	_restart("giveUp", OUTPUT_GIVE_UP_MS, settle, focus)
+	pane = paneOf(obj)
+	lines = None
+	if pane.pending is not None:
+		try:
+			_, lines = readAll(obj)
+		except Exception:
+			log.debugWarning(
+				"BrlMultiline: could not read a terminal to judge an earlier Enter",
+				exc_info=True,
+			)
+	pane.enterPressed(lines)
+	_restart("settle", obj, OUTPUT_SETTLE_MS, settle)
+	_restart("giveUp", obj, OUTPUT_GIVE_UP_MS, settle, True)
 
 
 def noteOutput(obj) -> None:
 	"""Output arrived or the caret moved: judge the waiting Enter once things have stopped changing."""
 	if paneOf(obj).pending is not None:
-		_restart("settle", OUTPUT_SETTLE_MS, settle, obj)
+		_restart("settle", obj, OUTPUT_SETTLE_MS, settle)
 
 
-def settle(obj) -> None:
-	"""Judge what the waiting Enter did, from the terminal's text now."""
+def settle(obj, final: bool = False) -> None:
+	"""Judge what the waiting Enter did, from the terminal's text now.
+
+	:param final: whether this is the judgement made once the time allowed has passed. See
+		`terminalMarks.Pane.settle`.
+	"""
 	pane = paneOf(obj)
 	if pane.pending is None:
 		return
@@ -314,10 +343,10 @@ def settle(obj) -> None:
 	except Exception:
 		log.debugWarning("BrlMultiline: could not read a terminal to judge an Enter", exc_info=True)
 		return
-	outcome = pane.settle(lines)
+	outcome = pane.settle(lines, final=final)
 	if outcome is not terminalMarks.Outcome.WAITING:
-		_cancel("settle")
-		_cancel("giveUp")
+		_cancel("settle", obj)
+		_cancel("giveUp", obj)
 	log.debug(f"BrlMultiline: an Enter in a terminal came to {outcome.value}")
 
 
@@ -448,6 +477,7 @@ class TerminalReading(NVDAObject):
 		),
 		category=SCRIPT_CATEGORY,
 		gestures=["kb:NVDA+alt+o"],
+		speakOnDemand=True,
 	)
 	def script_terminalLatestOutput(self, gesture):
 		_run(goToLatestOutput, self)
@@ -457,6 +487,7 @@ class TerminalReading(NVDAObject):
 		description=_("Terminal: Moves the review cursor to the previous command's line"),
 		category=SCRIPT_CATEGORY,
 		gestures=["kb:NVDA+alt+pageUp"],
+		speakOnDemand=True,
 	)
 	def script_terminalPreviousCommand(self, gesture):
 		_run(goToCommand, self, False)
@@ -466,6 +497,7 @@ class TerminalReading(NVDAObject):
 		description=_("Terminal: Moves the review cursor to the next command's line"),
 		category=SCRIPT_CATEGORY,
 		gestures=["kb:NVDA+alt+pageDown"],
+		speakOnDemand=True,
 	)
 	def script_terminalNextCommand(self, gesture):
 		_run(goToCommand, self, True)
@@ -475,6 +507,7 @@ class TerminalReading(NVDAObject):
 		description=_("Terminal: From a command's line, moves the review cursor to where its output starts"),
 		category=SCRIPT_CATEGORY,
 		gestures=["kb:NVDA+alt+shift+o"],
+		speakOnDemand=True,
 	)
 	def script_terminalThisOutput(self, gesture):
 		_run(goToThisOutput, self)

@@ -132,14 +132,24 @@ class TestCompare(unittest.TestCase):
 		after = ["history", "> hello", "Hi there.", "+-----+", "| > ", "+-----+", "status"]
 		self.assertEqual(terminalMarks.compare(before, 2, after), (Change.INSERTED_ABOVE, 1))
 
-	def test_anInputLineWithNothingAboveItInItsBoxReadsAsWrittenAfter(self):
+	def test_withAFooterAChangeFromTheCaretsLineDownIsNeverOutput(self):
 		before = ["history", "> hello", "status"]
 		after = ["history", "you said hello", "Hi there.", "> ", "status"]
-		self.assertEqual(terminalMarks.compare(before, 1, after), (Change.WRITTEN_AFTER, 2))
+		self.assertEqual(terminalMarks.compare(before, 1, after), (Change.BELOW_ONLY, None))
+
+	def test_aFooterThatGrowsIsNotOutput(self):
+		before = ["history", "+-----+", "| > hello", "+-----+", "status"]
+		after = [*before, "1 background task"]
+		self.assertEqual(terminalMarks.compare(before, 2, after), (Change.BELOW_ONLY, None))
+
+	def test_onlyTheCaretsLineRewrittenIsNotYetOutput(self):
+		# A command typed after the copy was taken, which has printed nothing yet.
+		self.assertEqual(terminalMarks.compare(["out", "PS>"], 1, ["out", "PS> sleep 5"]), (Change.BELOW_ONLY, None))
 
 	def test_aMenuIsChangedInPlace(self):
-		before = ["Pick one:", "> red", "  blue"]
-		self.assertEqual(terminalMarks.compare(before, 1, ["Pick one:", "  red", "> blue"]), (Change.CHANGED_IN_PLACE, None))
+		before = ["Pick one:", "> red", "  blue", "Arrows move, Enter chooses"]
+		after = ["Pick one:", "  red", "> blue", "Arrows move, Enter chooses"]
+		self.assertEqual(terminalMarks.compare(before, 3, after), (Change.CHANGED_IN_PLACE, None))
 
 	def test_aStatusLineChangingIsOnlyBelow(self):
 		before = ["out", "> ", "tokens: 10"]
@@ -261,7 +271,9 @@ class TestShellCommands(unittest.TestCase):
 		self.shell.type("type huge.log")
 		self.shell.copy()
 		self.shell.pane.enterPressed()
-		self.assertIs(self.shell.pane.settle([f"log {number}" for number in range(500)] + [PROMPT]), Outcome.NOT_FOUND)
+		lines = [f"log {number}" for number in range(500)] + [PROMPT]
+		self.assertIs(self.shell.pane.settle(lines), Outcome.WAITING)
+		self.assertIs(self.shell.pane.settle(lines, final=True), Outcome.NOT_FOUND)
 
 	def test_aMarkScrolledOutIsSkippedAndTheOthersFound(self):
 		self.shell.run("echo 1", ["1", "1b", "1c", "1d", "1e"])
@@ -275,6 +287,125 @@ class TestShellCommands(unittest.TestCase):
 			self.shell.run(f"echo {number}", [str(number)])
 		self.assertEqual(len(self.shell.pane.marks), terminalMarks.MAX_MARKS)
 		self.assertEqual(self.shell.pane.marks[0].sequence, 6)
+
+
+class TestEachEnterKeepsItsOwnCopy(unittest.TestCase):
+	def setUp(self):
+		self.shell = Shell()
+
+	def test_twoCommandsInsideTheCopyWindowAreNotGivenEachOthersOutput(self):
+		shell = self.shell
+		shell.type("echo 1")
+		shell.copy()
+		shell.pane.enterPressed()
+		shell.lines.extend(["1", f"{PROMPT} echo 2"])
+		# The second Enter comes before the caret has been still long enough for a fresh copy.
+		shell.pane.enterPressed(shell.lines)
+		shell.lines.extend(["2", PROMPT])
+		shell.pane.settle(shell.lines, final=True)
+		self.assertEqual(shell.pane.latest(shell.lines), (Outcome.NOT_FOUND, None))
+		commands = shell.pane.commands(shell.lines)
+		self.assertEqual([placed.outputAt for placed in commands], [shell.index("1")])
+
+	def test_aSlowCommandTypedAfterTheCopyWaitsForItsOutput(self):
+		shell = self.shell
+		shell.copy()
+		shell.type("Start-Sleep 20; echo done")
+		shell.pane.enterPressed()
+		self.assertIs(shell.pane.settle(shell.lines), Outcome.WAITING)
+		self.assertIs(shell.pane.settle(shell.lines, final=True), Outcome.WAITING)
+		shell.lines.extend(["done", PROMPT])
+		self.assertIs(shell.pane.settle(shell.lines), Outcome.MARKED)
+		_, placed = shell.pane.latest(shell.lines)
+		self.assertEqual(placed.outputAt, shell.index("done"))
+
+	def test_aRedrawIsNotFoundOnlyOnceNothingMoreArrives(self):
+		pane = Pane()
+		history = ["Welcome to the tool", "", "you: earlier", "Earlier answer.", ""]
+		pane.keepCopy([*history, "+-----+", "| > hi", "+-----+"], 6)
+		pane.enterPressed()
+		redrawn = [*history, "+-----+", "| thinking", "+-----+"]
+		self.assertIs(pane.settle(redrawn), Outcome.WAITING)
+		replied = [*history, "you: hi", "Hello.", "+-----+", "| > ", "+-----+"]
+		self.assertIs(pane.settle(replied), Outcome.MARKED)
+		self.assertEqual(pane.latest(replied)[1].outputAt, replied.index("you: hi"))
+
+
+class TestFootersAndScreens(unittest.TestCase):
+	def test_aStatusLineAddedUnderAnInputBoxMakesNoMark(self):
+		pane = Pane()
+		box = ["Earlier answer.", "+-----+", "| > hello", "+-----+", "esc to interrupt"]
+		pane.keepCopy(box, 2)
+		pane.enterPressed()
+		grown = [*box, "1 background task"]
+		self.assertIs(pane.settle(grown), Outcome.WAITING)
+		self.assertIs(pane.settle(grown, final=True), Outcome.WAITING)
+		self.assertEqual(pane.marks, [])
+
+	def test_aPagerScrollingAScreenMakesNoMark(self):
+		# Looks like a full scrollback dropping its oldest line to make room for output; the
+		# difference is that the whole text is a screen's worth.
+		pane = Pane()
+		pane.keepCopy(["line one", "line two", "line three", ":"], 3)
+		pane.enterPressed()
+		scrolled = ["line two", "line three", "line four", ":"]
+		self.assertIs(pane.settle(scrolled), Outcome.WAITING)
+		self.assertIs(pane.settle(scrolled, final=True), Outcome.NOT_FOUND)
+		self.assertEqual(pane.marks, [])
+
+
+class TestQuotedCopies(unittest.TestCase):
+	def setUp(self):
+		self.shell = Shell()
+		self.shell.run("git status", ["On branch master", "nothing to commit"])
+		self.quote = self.shell.lines[:-1]
+
+	def test_aQuotedCopyBelowTheNewestMarkIsNotFoundRatherThanJumpedTo(self):
+		# Printed by something with no Enter of its own, such as a job in the background.
+		shell = self.shell
+		shell.lines.extend([*self.quote, "the rest of the notes"])
+		self.assertEqual(shell.pane.placeAll(shell.lines), [])
+		self.assertEqual(shell.pane.latest(shell.lines), (Outcome.NOT_FOUND, None))
+
+	def test_aQuotedCopyAboveANewerMarkIsNotAPlaceForTheOlder(self):
+		shell = self.shell
+		shell.run("type notes.txt", self.quote)
+		placed = {placed.mark.sequence: placed for placed in shell.pane.placeAll(shell.lines)}
+		self.assertEqual(placed[1].promptAt, shell.index(f"{PROMPT} git status", 0))
+		self.assertEqual(placed[2].promptAt, shell.index(f"{PROMPT} type notes.txt"))
+
+	def test_aQuotedPromptBelowTheMarksIsNotACommand(self):
+		shell = self.shell
+		shell.run("type notes.txt", [f"{PROMPT} rm -r build", "removed"])
+		prompts = [placed.promptAt for placed in shell.pane.commands(shell.lines)]
+		self.assertNotIn(shell.index(f"{PROMPT} rm -r build"), prompts)
+
+	def test_identicalCommandsWithIdenticalOutputAreStillToldApart(self):
+		shell = Shell(history=["Windows PowerShell"])
+		for _ in range(6):
+			shell.run("echo 7", ["7"])
+		prompts = [index for index, line in enumerate(shell.lines) if line == f"{PROMPT} echo 7"]
+		self.assertEqual([placed.promptAt for placed in shell.pane.commands(shell.lines)], prompts)
+
+
+class TestWideCharacters(unittest.TestCase):
+	def test_cellsCountWideCharactersTwiceAndMarksNotAtAll(self):
+		self.assertEqual(terminalMarks.cells("ab"), 2)
+		self.assertEqual(terminalMarks.cells("漢字"), 4)
+		self.assertEqual(terminalMarks.cells("é"), 1)
+		self.assertEqual(terminalMarks.cells("\U0001f600"), 2)
+
+	def test_aLineOfWideCharactersIsSplitIntoRowsByCells(self):
+		line = "漢" * 7 + " " * 6
+		self.assertEqual(terminalMarks.splitRows(line, 10), ["漢" * 5, "漢" * 2])
+		self.assertEqual(terminalMarks.rowsOf([line], 10), [2])
+
+	def test_aWideCharacterThatDoesNotFitStartsTheNextRow(self):
+		self.assertEqual(terminalMarks.splitRows("abcdefghi漢x", 10), ["abcdefghi", "漢x"])
+
+	def test_theWidthIsFoundFromRowsWithWideCharacters(self):
+		rows = ["漢字" + " " * 6, "abc" + " " * 7, "last"]
+		self.assertEqual(terminalMarks.rowWidth(rows), 10)
 
 
 class TestCommandsFromBeforeWatching(unittest.TestCase):
@@ -326,9 +457,11 @@ class TestCommandsFromBeforeWatching(unittest.TestCase):
 class TestRedrawsAndFooters(unittest.TestCase):
 	def test_aMenuRedrawnMakesNoMarkAndIsNotFound(self):
 		pane = Pane()
-		pane.keepCopy(["Pick one:", "> red", "  blue"], 1)
+		pane.keepCopy(["Pick one:", "> red", "  blue", "Arrows move, Enter chooses"], 3)
 		pane.enterPressed()
-		self.assertIs(pane.settle(["Pick one:", "  red", "> blue"]), Outcome.NOT_FOUND)
+		after = ["Pick one:", "  red", "> blue", "Arrows move, Enter chooses"]
+		self.assertIs(pane.settle(after), Outcome.WAITING)
+		self.assertIs(pane.settle(after, final=True), Outcome.NOT_FOUND)
 		self.assertEqual(pane.marks, [])
 
 	def test_aStatusLineChangingKeepsWaiting(self):
@@ -354,7 +487,7 @@ class TestRedrawsAndFooters(unittest.TestCase):
 		pane = Pane()
 		pane.keepCopy([f"~ line {number}" for number in range(29)] + [":q"], 29)
 		pane.enterPressed()
-		self.assertIs(pane.settle(["PS C:\\code> vim notes.txt", PROMPT]), Outcome.NOT_FOUND)
+		self.assertIs(pane.settle(["PS C:\\code> vim notes.txt", PROMPT], final=True), Outcome.NOT_FOUND)
 
 	def test_anEnterInsideAFullScreenProgramMakesNoMark(self):
 		# The alternate screen keeps its size, so an Enter there never makes the text grow.

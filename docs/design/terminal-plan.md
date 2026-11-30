@@ -12,8 +12,10 @@ cursor and holds the reader's place against output, and
 Status: phase 0, the probe, run in Windows Terminal's diffing mode; "What phase 0 found" has the
 results and what is still to test. Phase 1, the frozen copy, built on NVDA+Alt+B and confirmed in
 Windows Terminal: it opens as quickly as NVDA's other browse mode messages. Phase 2, marks and
-going to them, built and confirmed in Windows Terminal with the Monarch; "How phase 2 is built"
-says where it settled what the decisions left open and what the hardware runs found. "Review of the first draft" says what the review changed.
+going to them, built and confirmed in Windows Terminal with the Monarch, then revised for a
+review; "How phase 2 is built" says where it settled what the decisions left open, what the
+hardware runs found, and what the review changed, and the revision is not yet tried on hardware.
+"Review of the first draft" says what the review of the plan changed.
 
 ## The problem
 
@@ -355,21 +357,35 @@ lines above the prompt changing, which fits its input box, unconfirmed), the not
    Enter was pressed on. NVDA+Alt+Page Up and Page Down go to the previous and next command's
    line. NVDA+Alt+Shift+O goes from a command's line to its output. All are bound only in
    terminals, and none is used by NVDA.
-2. **The copy** is taken 300 ms after the caret last moved, and when the terminal gains focus, so
-   the first Enter has one. An Enter's output is judged 800 ms after the last output or caret
-   move, and at the latest 15 seconds after the Enter; a command still silent then stays
-   waiting, and is judged when its output comes. Every command judges a waiting Enter first.
+2. **Each pane is timed apart, and each Enter keeps its own copy.** The copy is taken 300 ms after
+   the caret last moved, and when the terminal gains focus, so the first Enter has one. The Enter
+   is tied to the pane that had focus when the key was pressed, which the decider notes without
+   reading any text. Its output is judged 800 ms after the last output or caret move in that
+   pane, and finally 15 seconds after the Enter. Until that final judgement, a redraw or a copy
+   that cannot be found keeps it waiting, since a slow command may not have printed yet; a change
+   only at the caret's line and below waits even then, for output that may come. An Enter
+   arriving while another waits judges that one first, on the lines as they are. A copy taken
+   before the previous Enter shows that Enter's line, not this one's, so it is not used and this
+   Enter is not found, rather than given the other's output. Every command judges a waiting
+   Enter first.
 3. **Trailing blank lines** are left out of both readings before they are compared, so a command
    that has printed nothing yet is "unchanged", not "written after".
-4. **The alternate screen needs no test of its own.** It keeps its size, so an Enter inside it
-   never makes the text grow and never makes a mark; going in or out of it, the copy is not
-   found. Decision 6 holds without the line count.
-5. **A mark is its context.** It keeps the four lines above the start of its output, more where
-   fewer than two of those have text, and no range (phase 0, item 2). A mark is found where its
-   context matches, nearest above the newer mark found before it, the newest looked for from the
-   end. So identical commands run one after another are each found in their place, where
-   decision 7 would have skipped them as found more than once; a mark is skipped only when its
-   context is gone, and the others are still looked for.
+4. **Footers and screens.** Where there was text below the caret's line, a status line or the
+   bottom of an input box, a change that leaves the lines above the caret's alone is never
+   output, even where the text grows: only output inserted above the caret's region counts. A full
+   screen program keeps its size, so an Enter inside it never makes the text grow. Where the
+   copy's top has scrolled out of text no longer than 200 lines, it is a screen scrolling, as a
+   pager does, not a scrollback dropping its oldest lines for output, and no mark is made. A
+   screen only partly filled that grows into its blank rows cannot be told from a fresh terminal,
+   and is not handled.
+5. **A mark is its context and its first line of output.** It keeps the four lines above the start
+   of its output, more where fewer than two of those have text, the first line of the output where
+   there is one, and no range (phase 0, item 2). It is found where both match, nearest above the
+   newer mark found before it, the newest looked for from the end, so identical commands run one
+   after another are each found in their place. Where more places match than there are marks that
+   look the same, as where a transcript quotes the lines, those marks are not found rather than
+   guessed at, as decision 7 says; a mark whose lines are gone is skipped too, and the others are
+   still looked for.
 6. **An Enter at an empty prompt** writes only a fresh prompt, makes no mark, and leaves the
    latest output where it was. A command that printed nothing is marked with no output, and the
    latest output command says "No output"; pressed twice it goes to the command.
@@ -382,20 +398,27 @@ lines above the prompt changing, which fits its input box, unconfirmed), the not
 8. **Commands already in the text are found by their prompt**, brought forward from phase 4: a
    terminal open before the add-on watched it has no marks. A line with a prompt shape and a
    command after it counts where another prompt follows, so the line being typed on does not.
-   Previous and next command move through these and the marks together, a mark taking the place
-   of the prompt it was made at; where no Enter has been marked, the latest output is the last of
-   them.
+   These are guesses, since a quoted transcript looks the same, so they are offered only above the
+   oldest mark found, where the add-on was not yet watching; below it every Enter was watched, and
+   a prompt with no mark is quoted text or a command whose output was not found. Previous and next
+   command move through these and the marks together; where no Enter has been marked, the latest
+   output is the last of them.
 9. **Output starts at its first line with text** (open question 6), looked for before the next
    command's line.
 10. **The jump** is noted for the band as quick navigation's `terminalMark`, which grounds, then
-    `api.setReviewPosition` and the line spoken as `review_currentLine` speaks it.
+    `api.setReviewPosition` and the line spoken as `review_currentLine` speaks it. Where NVDA
+    refuses the move, the note is dropped, so the next ordinary move is not grounded. The commands
+    speak in NVDA's speech on demand mode, as `review_currentLine` does.
 11. **Moving to a line counts rows.** Windows Terminal's line unit moves by rows of the window,
     and its text puts no line end between the rows of a line that wraps, so a line's index in the
     text is not its row. Moving by characters is no better, since the text pads each row with
     spaces and the unit counts cells. The width is read from the padding, the commonest line
-    length, and each line takes its length over the width in rows. The move is made from
-    whichever end of the text is nearer, and the row landed on, and the row above it, are checked
-    against the text; where they differ, eight rows either side are tried. The probe's `moves`
+    width, and lines are split into rows by cells: two for a wide character such as CJK or most
+    emoji, none for a combining mark, and a wide character that does not fit starts the next row.
+    The move is made from whichever end of the text is nearer, and the row landed on, and the row
+    above it, are checked against the text; where they differ, eight rows either side are tried.
+    Where the row above never reads as expected, as where a character's width is misjudged, a row
+    nearby that says the line is taken once the text before it shows it is that line. The probe's `moves`
     confirmed it in a full buffer of 8,924 lines: 62 lines wrap, the rows worked out (9,031) are
     the line unit's (9,032) less the last, and counting text lines or characters from the start
     misses every line below the first wrap, while counting rows lands on all of them, in 7 to
@@ -440,6 +463,30 @@ text kept):
    the add-on to follow; it is Claude Code's to fix, and typing more of the command to narrow the
    list is the way around it meanwhile. That the probe reads colours where they exist is not yet
    shown.
+
+### Review of phase 2
+
+A review through b632e68 found that "latest output" could not yet be relied on to name the right
+command. It reproduced each of these with stubs; each is now a test, and the items above say what
+the code does now.
+
+1. An Enter was tied to whatever had focus when the main thread got to it, and every pane shared
+   one set of timers, so an Enter could land in the wrong pane and a second pane's Enter left the
+   first waiting with no timer. Item 2.
+2. A copy older than the previous Enter was reused, giving a second fast command the first one's
+   output; and a slow command whose line was typed after the copy came out as a redraw and was
+   given up for good before it printed. Item 2.
+3. A status line added below an input box made the text grow and was taken for output. Item 4.
+4. A quoted copy of a mark's lines, below the real ones, took the mark; and prompts in quoted text
+   counted as commands. Items 5 and 8.
+5. Rows were counted by characters, not cells, so a wrapped line of CJK above a destination made
+   it unreachable. Item 11.
+6. A refused jump left its grounding note for the next move, and the commands were silent in speech
+   on demand. Item 10.
+
+For the next Monarch run, in both of Windows Terminal's modes: two fast commands; switching split
+panes while a command is still running; and a Claude Code status line redrawn before any reply.
+The pass is the right destination or an honest "not found", never another command's output.
 
 ## Open questions
 

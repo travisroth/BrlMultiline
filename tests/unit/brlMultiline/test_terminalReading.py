@@ -8,6 +8,7 @@ Phases 1 and 2 of docs/design/terminal-plan.md. What an Enter did is tested in t
 
 import sys
 import types
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -247,18 +248,36 @@ class TextTerminal:
 		return FakeInfo(self, 0, len(self.raw))
 
 
+def cellsOf(char):
+	"""Cells as a terminal lays a character out: two for wide, such as CJK and most emoji, none for
+	an accent drawn on the letter before it, one otherwise."""
+	if unicodedata.combining(char):
+		return 0
+	return 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+
 def windowsTerminal(lines, width=20):
-	"""A terminal whose rows are as Windows Terminal gives them: each padded to the width but the
-	last, and a line end only after the last row of a line, none between the rows of one that wraps."""
+	"""A terminal whose rows are as Windows Terminal gives them: each padded to the width in cells
+	but the last, and a line end only after the last row of a line, none between the rows of one
+	that wraps. A wide character that does not fit at the end of a row starts the next."""
 	rows = []
 	for number, line in enumerate(lines):
-		chunks = [line[start : start + width] for start in range(0, max(len(line), 1), width)]
+		chunks = [[]]
+		used = 0
+		for char in line:
+			if used + cellsOf(char) > width:
+				chunks.append([])
+				used = 0
+			chunks[-1].append(char)
+			used += cellsOf(char)
 		for count, chunk in enumerate(chunks):
+			text = "".join(chunk)
 			isEnd = count == len(chunks) - 1
 			if number == len(lines) - 1 and isEnd:
-				rows.append(chunk)
+				rows.append(text)
 			else:
-				rows.append(chunk.ljust(width) + ("\r\n" if isEnd else ""))
+				padding = " " * (width - sum(cellsOf(char) for char in text))
+				rows.append(text + padding + ("\r\n" if isEnd else ""))
 	return TextTerminal(rows)
 
 
@@ -315,6 +334,26 @@ class TestFindingLines(TerminalPositions):
 	def test_anEmptyPromptIsToldFromTheOneBelowIt(self):
 		self.landsOn(len(self.lines) - 2)
 
+	def test_aLineBelowWideCharactersThatWrapIsReached(self):
+		lines = [f"{PROMPT} echo {number}" for number in range(40)]
+		lines += [f"{PROMPT} type notes.txt", "漢字の行 " * 4, "plain output", PROMPT]
+		terminal = windowsTerminal(lines)
+		raw, read = terminalReading.readAll(terminal)
+		index = lines.index("plain output")
+		info = terminalReading.lineAt(terminal, raw, read, index)
+		self.assertIsNotNone(info)
+		self.assertEqual(terminalReading.lineIndex(terminal, info), index)
+
+	def test_aLineBelowCombiningMarksAndEmojiIsReached(self):
+		lines = [f"{PROMPT} echo {number}" for number in range(40)]
+		lines += ["café \U0001f600 " * 4, "plain output", PROMPT]
+		terminal = windowsTerminal(lines)
+		raw, read = terminalReading.readAll(terminal)
+		index = lines.index("plain output")
+		info = terminalReading.lineAt(terminal, raw, read, index)
+		self.assertIsNotNone(info)
+		self.assertEqual(terminalReading.lineIndex(terminal, info), index)
+
 	def test_aLineWhoseWidthIsUnknownIsStillFoundNearby(self):
 		terminal = TextTerminal(["a\r\n", "b\r\n", "c"])
 		raw, lines = terminalReading.readAll(terminal)
@@ -353,6 +392,23 @@ class TestJumping(TerminalPositions):
 		self.assertEqual(self.spoken, ["7\r\n"])
 		self.assertIs(terminalReading.flowQuickNav.take(), True)
 
+	def test_aJumpNVDARefusesLeavesNoJumpForTheNextMove(self):
+		terminal = TextTerminal(["PS> echo 7\r\n", "7\r\n", "PS>"])
+		raw, lines = terminalReading.readAll(terminal)
+		with mock.patch.object(terminalReading.api, "setReviewPosition", return_value=False, create=True):
+			terminalReading.jumpTo(terminal, raw, lines, 1)
+		self.assertEqual(self.spoken, [])
+		self.assertIsNone(terminalReading.flowQuickNav.take())
+
+	def test_theMovingCommandsSpeakInSpeechOnDemand(self):
+		for name in (
+			"script_terminalLatestOutput",
+			"script_terminalPreviousCommand",
+			"script_terminalNextCommand",
+			"script_terminalThisOutput",
+		):
+			self.assertTrue(getattr(terminalReading.TerminalReading, name).speakOnDemand, name)
+
 
 KeyboardInputGesture = type("KeyboardInputGesture", (), {"mainKeyName": "enter", "modifiers": (), "script": None})
 
@@ -366,11 +422,18 @@ class TestWatching(TerminalPositions):
 		self.addCleanup(terminalReading.stop)
 		self.terminal = object.__new__(terminalReading.TerminalReading)
 		self.terminal.windowHandle = 7
+		self.other = object.__new__(terminalReading.TerminalReading)
+		self.other.windowHandle = 8
 		self.text = ["PS C:\\code> echo 7"]
+		self.otherText = ["PS C:\\other> echo 8"]
 		self.said = []
 		self.jumps = []
 		for patch in (
-			mock.patch.object(terminalReading, "readAll", side_effect=lambda obj: ("", list(self.text))),
+			mock.patch.object(
+				terminalReading,
+				"readAll",
+				side_effect=lambda obj: ("", list(self.text if obj is self.terminal else self.otherText)),
+			),
 			mock.patch.object(terminalReading.api, "getFocusObject", return_value=self.terminal),
 			mock.patch.object(terminalReading.ui, "message", side_effect=self.said.append),
 			mock.patch.object(
@@ -391,7 +454,7 @@ class TestWatching(TerminalPositions):
 
 	def test_anEnterIsJudgedOnceOutputSettles(self):
 		self.pane.keepCopy(self.text, 0)
-		terminalReading.noteSubmission()
+		terminalReading.noteSubmission(self.terminal)
 		self.assertIs(self.pane.outcome, terminalMarks.Outcome.WAITING)
 		self.text += ["7", "PS C:\\code>"]
 		terminalReading.noteOutput(self.terminal)
@@ -400,9 +463,36 @@ class TestWatching(TerminalPositions):
 		self.assertEqual(callLaterQueue.pending, [])
 
 	def test_anEnterOutsideATerminalIsIgnored(self):
-		with mock.patch.object(terminalReading.api, "getFocusObject", return_value=object()):
-			terminalReading.noteSubmission()
+		terminalReading.noteSubmission(object())
 		self.assertEqual(callLaterQueue.pending, [])
+
+	def test_anEnterGoesToThePaneItWasPressedInThoughTheFocusMovedOn(self):
+		self.pane.keepCopy(self.text, 0)
+		reviewHold.decideExecuteGesture(KeyboardInputGesture())
+		with mock.patch.object(terminalReading.api, "getFocusObject", return_value=self.other):
+			callAfterQueue.flush()
+		self.assertIs(self.pane.outcome, terminalMarks.Outcome.WAITING)
+		self.assertIs(terminalReading.paneOf(self.other).outcome, terminalMarks.Outcome.NONE)
+
+	def test_anEnterInEachOfTwoPanesIsTimedAndJudgedApart(self):
+		other = terminalReading.paneOf(self.other)
+		self.pane.keepCopy(self.text, 0)
+		other.keepCopy(self.otherText, 0)
+		terminalReading.noteSubmission(self.terminal)
+		terminalReading.noteSubmission(self.other)
+		self.text += ["7", "PS C:\\code>"]
+		self.otherText += ["8", "PS C:\\other>"]
+		callLaterQueue.fire()
+		self.assertIs(self.pane.outcome, terminalMarks.Outcome.MARKED)
+		self.assertIs(other.outcome, terminalMarks.Outcome.MARKED)
+
+	def test_aSecondEnterJudgesTheFirstOnTheLinesAsTheyAre(self):
+		self.pane.keepCopy(self.text, 0)
+		terminalReading.noteSubmission(self.terminal)
+		self.text += ["7", "PS C:\\code> echo 9"]
+		terminalReading.noteSubmission(self.terminal)
+		self.assertEqual([mark.following for mark in self.pane.marks], [("7",)])
+		self.assertIs(self.pane.outcome, terminalMarks.Outcome.NOT_FOUND)
 
 	def test_goingToTheLatestOutput(self):
 		terminalReading.goToLatestOutput(self.terminal)

@@ -25,6 +25,7 @@ See docs/design/review-flow-plan.md, decision 8.
 
 from logHandler import log
 
+import api
 import wx
 
 from . import flowCursor, terminalMarks
@@ -166,7 +167,8 @@ def decideExecuteGesture(gesture) -> bool:
 	"""
 	try:
 		if terminalMarks.isSubmission(gesture):
-			wx.CallAfter(_noteSubmission)
+			# The focus now, not when the main thread gets to it, which may be another pane.
+			wx.CallAfter(_noteSubmission, api.getFocusObject())
 	except Exception:
 		log.debugWarning("BrlMultiline: could not check a gesture for an Enter", exc_info=True)
 	if _held is not None:
@@ -178,10 +180,10 @@ def decideExecuteGesture(gesture) -> bool:
 	return True
 
 
-def _noteSubmission() -> None:
+def _noteSubmission(obj) -> None:
 	from . import terminalReading
 
-	terminalReading.noteSubmission()
+	terminalReading.noteSubmission(obj)
 
 
 def install() -> None:

@@ -3193,6 +3193,7 @@ def scriptDecorator(**kwargs):
 		function.__doc__ = kwargs.get("description")
 		function.category = kwargs.get("category")
 		function.gestures = list(kwargs.get("gestures") or ())
+		function.speakOnDemand = kwargs.get("speakOnDemand", False)
 		return function
 
 	return decorate
