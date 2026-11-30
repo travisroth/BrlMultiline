@@ -16,7 +16,8 @@ going to them, built and confirmed in Windows Terminal with the Monarch, then re
 review; "How phase 2 is built" says where it settled what the decisions left open, what the
 hardware runs found, and what the review changed, and the revision is not yet tried on hardware.
 Phase 3, headings in the copy and the latest output alone, built and not yet tried on hardware;
-"How phase 3 is built" has the details. "Review of the first draft" says what the review of the
+"How phase 3 is built" has the details. Phase 4, learning the reader's prompt, built and not yet
+tried on hardware; "How phase 4 is built". "Review of the first draft" says what the review of the
 plan changed.
 
 ## The problem
@@ -397,9 +398,9 @@ lines above the prompt changing, which fits its input box, unconfirmed), the not
 6. **An Enter at an empty prompt** writes only a fresh prompt, makes no mark, and leaves the
    latest output where it was. A command that printed nothing is marked with no output, and the
    latest output command says "No output"; pressed twice it goes to the command.
-7. **Prompts are the built-in shapes only**, each after any number of the prefixes an
+7. **Prompts are the built-in shapes**, each after any number of the prefixes an
    environment or a remote session adds: conda's or a virtual environment's `(base) `, and
-   PowerShell remoting's `[server]: `. Learning them from the reader's prompt is phase 4. An
+   PowerShell remoting's `[server]: `; phase 4 adds the shapes learned from the reader's prompt. An
    Enter in Claude Code makes a turn mark (phase 3), not a command mark, since its line has no
    prompt shape. In screen reader mode Claude Code shows the reader's messages
    as `you: ` lines and its input as `$ ` followed by a no-break space; neither is a shell prompt.
@@ -547,6 +548,39 @@ The pass is the right destination or an honest "not found", never another comman
 For the Monarch: NVDA+Alt+B after a few commands, moving by h and 2; NVDA+Alt+Shift+B after
 `git --no-pager log -3`, after a silent command, and after a Claude Code reply, where it should
 hold the reader's message and the reply and none of the input box.
+
+## How phase 4 is built
+
+Phase 2 already finds the commands run before the add-on watched, by the built-in shapes, as
+level 3 headings. Phase 4 adds the rest of decision 8: learning the reader's own prompt, so a
+shell the built-in shapes miss, such as zsh, fish, a starship prompt or a REPL, gets the same.
+
+1. **Where a prompt is learned from.** After an Enter whose output was written after its line
+   (decision 5's first case) at a line no shape matches, the last line with text, once the output
+   has settled, is likely the fresh prompt. Its shape is that line with each path, and each part in
+   brackets such as a git branch or an environment, standing for any text, ending where the line
+   does or at a space. Only an Enter at a shell is learned from: a chat program's output is inserted
+   above its input box, so its input line is never taken for a prompt.
+2. **Seen twice.** The shape counts only where it also matches the start of the line Enter was
+   pressed on, and is learned once that has held for two Enters in a pane. So a last line of output
+   still arriving, a command typed before the output settled, or a question asked once, is not
+   learned; a question asked again and again is, and its answers are then commands, as a REPL's
+   are.
+3. **For the session.** A learned shape counts in every pane until NVDA restarts or the add-on is
+   reloaded, at most 20 of them, the oldest dropped first. It is held in memory only, like the
+   marks.
+4. **What it changes, at once and backwards.** Learned shapes count wherever the built-in ones do:
+   finding commands in the history above the oldest mark, as level 3 headings; telling an empty
+   Enter from a command; and ending an output before the prompt after it. A mark made at the prompt
+   before its shape was learned becomes a command, since its context's last line is the line Enter
+   was pressed on. Such a mark counted the fresh prompt as output, so whether a command has output
+   is judged from its lines now: a silent command says "No output", not a jump to its prompt.
+5. **Not done:** a prompt over two lines, as some themes draw, is learned by its second line only,
+   which is the one Enter is pressed on; the line above it reads as the last of the output before.
+
+For the Monarch: in a shell whose prompt the built-in shapes miss, such as WSL with zsh or fish,
+run two commands, then NVDA+Alt+Page Up through them and through the history above, and
+NVDA+Alt+B to see the headings.
 
 ## Open questions
 

@@ -1758,6 +1758,10 @@ terminal that was already open, are found by their PowerShell, cmd or bash promp
 anywhere else that prints something, such as answering a question, still counts as the latest
 output.
 
+Other prompts, such as zsh, fish or Python's `>>>`, are learned once you have run two commands at
+them: from then on they count as commands, including the ones you ran before, and the history
+above is searched for them too. What is learned lasts until NVDA restarts.
+
 In a chat program such as Claude Code, which shows your message again above its input box, each
 message you send is a turn. Turns count as commands: previous and next command move between your
 messages, and in the copy each one is a heading.

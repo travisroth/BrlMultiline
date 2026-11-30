@@ -608,6 +608,14 @@ class TestWatching(TerminalPositions):
 		self.assertEqual(opened, ["<h2>PS C:\\code&gt; echo 7</h2><pre>7\nPS C:\\code&gt;</pre>"])
 
 
+class TestStopping(unittest.TestCase):
+	def test_learnedPromptsAreForgottenAsTheAddOnStops(self):
+		terminalMarks.learnPrompt(terminalMarks.shapeOf("me@mac ~ %"))
+		self.assertIsNotNone(terminalMarks.promptEnd("me@mac ~ % ls"))
+		terminalReading.stop()
+		self.assertIsNone(terminalMarks.promptEnd("me@mac ~ % ls"))
+
+
 class TestPanesAcrossSwitches(unittest.TestCase):
 	"""Switching to another window and back, where the terminal may give its pane a new runtime id."""
 

@@ -666,5 +666,105 @@ class TestOutputSpans(unittest.TestCase):
 		self.assertEqual(span(shell.pane, [*shell.lines, "", ""]), ["7"])
 
 
+class TestPromptShapes(unittest.TestCase):
+	"""A prompt's shape stands for it as its path and the parts in brackets change. Phase 4."""
+
+	def matches(self, prompt, line):
+		shape = terminalMarks.shapeOf(prompt)
+		return shape is not None and shape.match(line) is not None
+
+	def test_thePathMayChange(self):
+		self.assertTrue(self.matches("me@mac ~/code %", "me@mac ~/code/src % make"))
+		self.assertTrue(self.matches("me@box /home/me>", "me@box /tmp> ls"))
+
+	def test_aGitBranchOrEnvironmentMayChange(self):
+		self.assertTrue(self.matches("~/code (main) $", "~/code (feature/x) $ git log"))
+		self.assertTrue(self.matches("[dev] app>", "[prod] app> deploy"))
+
+	def test_aPromptWithNothingThatChangesIsTakenAsItIs(self):
+		self.assertTrue(self.matches(">>>", ">>> print(1)"))
+		self.assertTrue(self.matches("❯", "❯ ls"))
+		self.assertFalse(self.matches(">>>", ">>>print(1)"))
+
+	def test_otherTextIsNotAPrompt(self):
+		self.assertFalse(self.matches("me@mac ~/code %", "Build succeeded in ~/code"))
+
+	def test_anEmptyOrLongLineHasNoShape(self):
+		self.assertIsNone(terminalMarks.shapeOf("   "))
+		self.assertIsNone(terminalMarks.shapeOf("x" * (terminalMarks.MAX_PROMPT + 1)))
+
+
+ZSH = "me@mac ~/code %"
+
+
+class Zsh:
+	"""A shell whose prompt no built-in shape matches."""
+
+	def __init__(self):
+		self.lines = ["Last login: today", "", ZSH]
+		self.pane = Pane()
+
+	def run(self, command, output=(), prompt=ZSH) -> Outcome:
+		self.lines[-1] = f"{self.lines[-1]} {command}" if command else self.lines[-1]
+		start = max(0, len(self.lines) - 1 - terminalMarks.COPY_ABOVE)
+		self.pane.keepCopy(self.lines[start:], len(self.lines) - 1 - start)
+		self.pane.enterPressed()
+		self.lines += [*output, prompt]
+		return self.pane.settle(self.lines)
+
+
+class TestLearningPrompts(unittest.TestCase):
+	"""The reader's own prompt, learned from the Enters pressed at it. Phase 4."""
+
+	def setUp(self):
+		terminalMarks.forgetLearnedPrompts()
+		self.addCleanup(terminalMarks.forgetLearnedPrompts)
+		self.shell = Zsh()
+
+	def test_oneEnterIsNotEnoughToLearnAPrompt(self):
+		self.shell.run("ls", ["notes.txt"])
+		self.assertIsNone(terminalMarks.promptEnd(f"{ZSH} ls"))
+		self.assertEqual(self.shell.pane.commands(self.shell.lines), [])
+
+	def test_aPromptSeenAtTwoEntersIsLearnedAndTheirMarksBecomeCommands(self):
+		self.shell.run("ls", ["notes.txt"])
+		self.shell.run("cd src", prompt="me@mac ~/code/src %")
+		self.assertIsNotNone(terminalMarks.promptEnd("me@mac ~/elsewhere % make"))
+		commands = self.shell.pane.commands(self.shell.lines)
+		self.assertEqual([self.shell.lines[placed.promptAt] for placed in commands], [f"{ZSH} ls", f"{ZSH} cd src"])
+
+	def test_aSilentCommandBeforeLearningHasNoOutputAfter(self):
+		self.shell.run("ls", ["notes.txt"])
+		self.shell.run("cd src", prompt="me@mac ~/code/src %")
+		self.assertEqual(span(self.shell.pane, self.shell.lines), [])
+		first = self.shell.pane.everything(self.shell.lines)[0]
+		self.assertEqual(span(self.shell.pane, self.shell.lines, first), ["notes.txt"])
+
+	def test_historyFromBeforeWatchingIsFoundOnceLearned(self):
+		history = [f"{ZSH} git status", "On branch main", f"{ZSH} make", "done"]
+		self.shell.lines = [*history, ZSH]
+		self.assertEqual(terminalMarks.promptCommands(self.shell.lines + ["x"]), [])
+		self.shell.run("ls", ["notes.txt"])
+		self.shell.run("pwd", ["/Users/me/code"])
+		found = [self.shell.lines[placed.promptAt] for placed in self.shell.pane.commands(self.shell.lines)]
+		self.assertEqual(found, [f"{ZSH} git status", f"{ZSH} make", f"{ZSH} ls", f"{ZSH} pwd"])
+
+	def test_aQuestionAnsweredOnceIsNotLearned(self):
+		pane = Pane()
+		pane.keepCopy(["Name: ada"], 0)
+		pane.enterPressed()
+		pane.settle(["Name: ada", "Hello, ada."])
+		pane.keepCopy(["Hello, ada.", "Again? (y/n) y"], 1)
+		pane.enterPressed()
+		pane.settle(["Hello, ada.", "Again? (y/n) y", "Bye."])
+		self.assertEqual(terminalMarks._learned, [])
+
+	def test_theBuiltInShapesAreNotLearnedAgain(self):
+		shell = Shell()
+		shell.run("echo 7", ["7"])
+		shell.run("echo 8", ["8"])
+		self.assertEqual(terminalMarks._learned, [])
+
+
 if __name__ == "__main__":
 	unittest.main()

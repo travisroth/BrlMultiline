@@ -65,6 +65,23 @@ PROMPT_SHAPES = tuple(
 after any number of the prefixes an environment or a remote session puts in front: conda's or a
 virtual environment's `(base) `, and PowerShell remoting's `[server]: `."""
 
+LEARNED_PROMPTS = 20
+"""The most prompt shapes learned in a session, the oldest dropped first."""
+
+CONFIRMATIONS = 2
+"""How many Enters a prompt must be seen at before its shape is learned."""
+
+MAX_PROMPT = 120
+"""The longest line taken for a prompt to learn."""
+
+_VARYING = re.compile(r"(?P<path>~[^\s]*|[A-Za-z]:\\[^\s]*|/[^\s]*)|(?P<group>\([^()]*\)|\[[^\[\]]*\])")
+"""The parts of a prompt that change from one command to the next: a path, or a part in brackets
+such as a git branch or an environment."""
+
+_PROMPT_ENDINGS = ">$#%:❯»"
+
+_learned: list[re.Pattern] = []
+
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
 
@@ -130,6 +147,19 @@ class Mark:
 	and status line. See `outputSpan`."""
 	inputAt: int = 0
 	"""The index in `footer` of the line the caret was on: the prompt, or the input line."""
+
+	@property
+	def isCommand(self) -> bool:
+		"""Whether this mark is a command's: made at a prompt, or at a line whose prompt shape was
+		learned after the mark was made."""
+		if self.kind is MarkKind.COMMAND:
+			return True
+		return (
+			self.kind is MarkKind.INPUT
+			and self.promptOffset < 0
+			and bool(self.context)
+			and isCommandLine(self.context[-1])
+		)
 
 	@property
 	def isFromPrompt(self) -> bool:
@@ -247,11 +277,59 @@ def withoutTrailingBlanks(lines) -> list[str]:
 
 def promptEnd(line: str) -> int | None:
 	""":return: where a line's prompt ends, or None where it does not start with a prompt shape."""
-	for shape in PROMPT_SHAPES:
+	for shape in (*PROMPT_SHAPES, *_learned):
 		match = shape.match(line)
 		if match is not None:
 			return match.end()
 	return None
+
+
+def isCommandLine(line: str) -> bool:
+	""":return: whether a line is a prompt with a command typed after it."""
+	end = promptEnd(line)
+	return end is not None and bool(line[end:].strip())
+
+
+def shapeOf(prompt: str) -> re.Pattern | None:
+	"""A prompt's shape: its text, with each path and each part in brackets standing for any.
+
+	:param prompt: a line taken to be a prompt with nothing typed after it.
+	:return: the shape, matching the prompt at the start of a line; or None where the line is empty
+		or too long to be a prompt.
+	"""
+	prompt = prompt.rstrip()
+	if not prompt.strip() or len(prompt) > MAX_PROMPT:
+		return None
+	pieces = []
+	position = 0
+	for match in _VARYING.finditer(prompt):
+		pieces.append(re.escape(prompt[position : match.start()]))
+		if match.group("path") is not None:
+			path = match.group().rstrip(_PROMPT_ENDINGS)
+			pieces.append(".*?")
+			position = match.start() + len(path)
+		else:
+			pieces.append(re.escape(match.group()[0]) + ".*?" + re.escape(match.group()[-1]))
+			position = match.end()
+	pieces.append(re.escape(prompt[position:]))
+	return re.compile("".join(pieces) + r"(?=\s|$)")
+
+
+def learnPrompt(shape: re.Pattern) -> bool:
+	"""Count a prompt shape from now on, for the rest of the session.
+
+	:return: whether it was new.
+	"""
+	if any(known.pattern == shape.pattern for known in _learned):
+		return False
+	_learned.append(shape)
+	del _learned[:-LEARNED_PROMPTS]
+	return True
+
+
+def forgetLearnedPrompts() -> None:
+	"""Forget every prompt shape learned, as the add-on stops."""
+	_learned.clear()
 
 
 def isSubmission(gesture) -> bool:
@@ -450,6 +528,7 @@ class Pane:
 		self._outcomeBefore = Outcome.NONE
 		self._sequence = 0
 		self._submissions = 0
+		self._promptsSeen: Counter = Counter()
 
 	def keepCopy(self, lines, anchor: int) -> None:
 		"""Keep the lines around the caret, for the next Enter to be compared with.
@@ -527,6 +606,8 @@ class Pane:
 				body = body[:-1]
 			kind = MarkKind.COMMAND if end is not None else MarkKind.INPUT
 			mark = self._makeMark(lines, outputAt, kind, -1, body, lines[outputAt + len(body) :], 0)
+			if end is None:
+				self._considerPrompt(enterLine, lines)
 		else:
 			inserted = len(lines) - offset - len(before)
 			footer = lines[outputAt + inserted :]
@@ -540,6 +621,21 @@ class Pane:
 		self.marks.append(mark)
 		del self.marks[:-MAX_MARKS]
 		return self._finish(Outcome.MARKED)
+
+	def _considerPrompt(self, enterLine: str, lines) -> None:
+		"""Learn the reader's prompt where no shape matched the line Enter was pressed on.
+
+		The last line with text once the output has settled is likely the fresh prompt. Its shape is
+		learned once it has also matched the start of the lines `CONFIRMATIONS` Enters were pressed
+		on, so a line of output, or a command typed before the output settled, is not taken for one.
+		"""
+		last = next((line for line in reversed(lines) if line), "")
+		shape = shapeOf(last)
+		if shape is None or shape.match(enterLine) is None:
+			return
+		self._promptsSeen[shape.pattern] += 1
+		if self._promptsSeen[shape.pattern] >= CONFIRMATIONS:
+			learnPrompt(shape)
 
 	def _finish(self, outcome: Outcome) -> Outcome:
 		self.pending = None
@@ -668,7 +764,11 @@ class Pane:
 
 	def commands(self, lines) -> list[Placed]:
 		""":return: the commands, marked or found by their prompt, and the chat turns, oldest first."""
-		return [placed for placed in self.everything(lines) if placed.mark.kind is not MarkKind.INPUT]
+		return [
+			placed
+			for placed in self.everything(lines)
+			if placed.mark.kind is MarkKind.TURN or placed.mark.isCommand
+		]
 
 	def commandBefore(self, lines, index: int) -> Placed | None:
 		""":return: the nearest command whose prompt line is above line `index`."""

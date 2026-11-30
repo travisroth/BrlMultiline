@@ -201,6 +201,7 @@ def stop() -> None:
 			log.debugWarning("BrlMultiline: could not stop a terminal timer", exc_info=True)
 	_timers.clear()
 	_panes.clear()
+	terminalMarks.forgetLearnedPrompts()
 	_paneWindows.clear()
 
 
@@ -447,13 +448,22 @@ def _sayNoOutput() -> str:
 	return "said no output"
 
 
-def _outputLine(
+def _jumpToOutput(
+	obj,
+	raw: str,
 	lines: list[str],
 	placed: terminalMarks.Placed,
 	everything: list[terminalMarks.Placed],
-) -> int:
-	""":return: the first line with text of a command's output."""
-	return terminalMarks.outputSpan(lines, placed, everything)[0]
+) -> str:
+	"""Go to the first line with text of a command's output, or say it has none.
+
+	A mark made before its prompt's shape was learned counted the fresh prompt as output, so the
+	output is judged from its lines now, not from the mark alone.
+	"""
+	start, end = terminalMarks.outputSpan(lines, placed, everything)
+	if not placed.mark.hasOutput or start == end:
+		return _sayNoOutput()
+	return jumpTo(obj, raw, lines, start)
 
 
 def readSettled(obj) -> tuple[str, list[str]]:
@@ -478,9 +488,7 @@ def goToLatestOutput(obj) -> str:
 		return _sayOutcome(outcome)
 	if getLastScriptRepeatCount() > 0:
 		return jumpTo(obj, raw, lines, placed.promptAt)
-	if not placed.mark.hasOutput:
-		return _sayNoOutput()
-	return jumpTo(obj, raw, lines, _outputLine(lines, placed, pane.everything(lines)))
+	return _jumpToOutput(obj, raw, lines, placed, pane.everything(lines))
 
 
 def openLatestOutput(obj) -> str:
@@ -526,11 +534,7 @@ def goToThisOutput(obj) -> str:
 	index = reviewLine(obj)
 	everything = paneOf(obj).everything(lines)
 	placed = next(
-		(
-			placed
-			for placed in everything
-			if placed.mark.kind is terminalMarks.MarkKind.COMMAND and placed.promptAt == index
-		),
+		(placed for placed in everything if placed.mark.isCommand and placed.promptAt == index),
 		None,
 	)
 	if placed is None:
@@ -538,9 +542,7 @@ def goToThisOutput(obj) -> str:
 		# terminal.
 		ui.message(_("Not on a command"))
 		return f"found no command on line {index}"
-	if not placed.mark.hasOutput:
-		return _sayNoOutput()
-	return jumpTo(obj, raw, lines, _outputLine(lines, placed, everything))
+	return _jumpToOutput(obj, raw, lines, placed, everything)
 
 
 def _run(command, obj, *args) -> None:
