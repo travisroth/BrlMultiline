@@ -1770,6 +1770,16 @@ NVDA+Alt+Page Up and NVDA+Alt+Page Down, from wherever the review cursor is.
 **Terminal: From a command's line, moves the review cursor to where its output starts.**
 NVDA+Alt+Shift+O, on a command's line, such as after moving there with Page Up.
 
+In the copy NVDA+Alt+B opens, each command's line is a heading, so H and Shift+H move between
+commands. A command whose Enter NVDA watched is a level 2 heading; one found only by its prompt,
+such as in a terminal that was already open, is level 3. So 2 and Shift+2 move between only the
+commands NVDA watched.
+
+**Terminal: Open the latest output alone in browse mode.** NVDA+Alt+Shift+B. Opens just the
+latest output, under a heading with the line you pressed Enter on, without the prompt after it or
+a program's input box and status line. It says the same as NVDA+Alt+O where there is nothing to
+open.
+
 ### Diagnostics
 
 **Debug: Reports what the flow on the display has cost, and copies the detail.** Says how long the

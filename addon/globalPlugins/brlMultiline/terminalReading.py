@@ -6,7 +6,8 @@
 """The overlay class every terminal is given, and its commands.
 
 Watches a terminal's caret and output to mark where each Enter's output starts, and moves the
-review cursor to those marks. See docs/design/terminal-plan.md, decisions 1 to 9.
+review cursor to those marks or opens them in browse mode. See docs/design/terminal-plan.md,
+decisions 1 to 9.
 """
 
 from __future__ import annotations
@@ -44,6 +45,8 @@ JUMP_ITEM_TYPE = "terminalMark"
 """What a jump to a mark is noted as for the band; see `flowQuickNav.GROUNDING_TYPES`."""
 
 _panes: OrderedDict = OrderedDict()
+_paneWindows: dict = {}
+"""The window each pane in `_panes` was last seen in, by its key."""
 _timers: dict = {}
 
 
@@ -70,22 +73,27 @@ def isTerminalClassList(clsList) -> bool:
 
 
 def openCopy(obj) -> None:
-	"""Open a terminal's text in browse mode, or say why it cannot be.
+	"""Open a terminal's text in browse mode, with a heading for each command, or say why it cannot be.
 
 	:param obj: the terminal.
 	"""
 	try:
-		text = obj.makeTextInfo(textInfos.POSITION_ALL).text
+		_raw, lines = readSettled(obj)
 	except Exception:
 		log.debugWarning("BrlMultiline: could not read the terminal's text", exc_info=True)
 		# Translators: reported when the terminal's text could not be read to open it in browse mode.
 		ui.message(_("Could not read the terminal"))
 		return
-	lines = terminalCopy.textLines(text)
+	lines = terminalMarks.withoutTrailingBlanks(lines)
 	if not lines:
 		# Translators: reported when asked to open a terminal's text in browse mode and it has none.
 		ui.message(_("The terminal is empty"))
 		return
+	try:
+		headings = terminalCopy.commandHeadings(paneOf(obj).commands(lines))
+	except Exception:
+		log.debugWarning("BrlMultiline: could not find a terminal's commands", exc_info=True)
+		headings = {}
 	if terminalCopy.isScreenOnly(getattr(obj, "TextInfo", None)):
 		# Translators: the title of the window showing a terminal's text when only what is on its
 		# screen can be read, as in PuTTY and older consoles.
@@ -93,7 +101,7 @@ def openCopy(obj) -> None:
 	else:
 		# Translators: the title of the window showing a terminal's text, its scrollback included.
 		title = _("Terminal text")
-	ui.browseableMessage(terminalCopy.buildHtml(lines), title=title, isHtml=True)
+	ui.browseableMessage(terminalCopy.buildHtml(lines, headings), title=title, isHtml=True)
 
 
 # Panes and their marks.
@@ -112,15 +120,76 @@ def paneKey(obj):
 
 
 def paneOf(obj) -> terminalMarks.Pane:
-	""":return: the pane's marks, made the first time it is asked for."""
+	""":return: the pane's marks, made the first time it is asked for, or carried on from a pane
+	known by another key where `adoptPane` finds it is the same."""
 	key = paneKey(obj)
 	pane = _panes.pop(key, None)
 	if pane is None:
-		pane = terminalMarks.Pane()
+		pane = adoptPane(obj, key) or terminalMarks.Pane()
 	_panes[key] = pane
+	_paneWindows[key] = getattr(obj, "windowHandle", None)
 	while len(_panes) > MAX_PANES:
-		_panes.popitem(last=False)
+		dropped, _pane = _panes.popitem(last=False)
+		_paneWindows.pop(dropped, None)
 	return pane
+
+
+def adoptPane(obj, key) -> terminalMarks.Pane | None:
+	"""A known pane in the same window that this one is, judged by its text, where the terminal has
+	given it a new runtime id; it is moved to the new key.
+
+	It is the same pane where its newest mark is found in this pane's text, so a pane is carried on
+	only on what it shows. See docs/design/terminal-plan.md, "How phase 3 is built".
+
+	:return: the pane, or None where there is none.
+	"""
+	window = getattr(obj, "windowHandle", None)
+	candidates = [
+		other
+		for other, pane in reversed(_panes.items())
+		if other != key and pane.marks and _paneWindows.get(other) == window
+	]
+	if not candidates:
+		return None
+	try:
+		_, lines = readAll(obj)
+	except Exception:
+		log.debugWarning("BrlMultiline: could not read a terminal to recognise its pane", exc_info=True)
+		return None
+	for other in candidates:
+		pane = _panes[other]
+		if pane.isNewestFound(lines):
+			del _panes[other]
+			_paneWindows.pop(other, None)
+			log.debug(f"BrlMultiline: a terminal pane known as {other} is now {key}")
+			return pane
+	return None
+
+
+def isDebugLogging() -> bool:
+	""":return: whether NVDA logs at debug level, where what the terminal code does is written."""
+	isEnabledFor = getattr(log, "isEnabledFor", None)
+	return isEnabledFor is None or isEnabledFor(log.DEBUG)
+
+
+def describePane(obj) -> str:
+	""":return: what is known of a pane, for the log: its marks and how many are found, never its text."""
+	pane = paneOf(obj)
+	try:
+		_, lines = readAll(obj)
+		found = str(len(pane.placeAll(lines)))
+	except Exception:
+		found = "unknown"
+	return f"pane {paneKey(obj)}, {len(pane.marks)} marks, {found} found, latest output {pane.outcome.value}"
+
+
+def notePaneFocus(obj) -> None:
+	"""Log, at debug level, which pane gained focus and what is known of it."""
+	if not isDebugLogging():
+		return
+	known = paneKey(obj) in _panes
+	description = describePane(obj)
+	log.debug(f"BrlMultiline: a terminal gained focus, {'known' if known else 'new'}; {description}")
 
 
 def stop() -> None:
@@ -132,6 +201,7 @@ def stop() -> None:
 			log.debugWarning("BrlMultiline: could not stop a terminal timer", exc_info=True)
 	_timers.clear()
 	_panes.clear()
+	_paneWindows.clear()
 
 
 def _restart(name: str, obj, milliseconds: int, function, *args) -> None:
@@ -263,22 +333,26 @@ def reviewLine(obj) -> int:
 	return lineIndex(obj, obj.makeTextInfo(textInfos.POSITION_CARET))
 
 
-def jumpTo(obj, raw: str, lines: list[str], index: int) -> None:
+def jumpTo(obj, raw: str, lines: list[str], index: int) -> str:
 	"""Move the review cursor to a line as a structural jump: said once, and put at the top of the
-	band. See decision 9."""
+	band. See decision 9.
+
+	:return: what happened, for the log.
+	"""
 	info = lineAt(obj, raw, lines, index)
 	if info is None:
 		# Translators: reported when the review cursor could not be moved to a line in a terminal.
 		ui.message(_("Could not move there"))
-		return
+		return f"could not reach line {index}"
 	flowQuickNav.note(JUMP_ITEM_TYPE)
 	if not api.setReviewPosition(info):
 		# So the next ordinary move is not taken for this jump.
 		flowQuickNav.forget()
-		return
+		return f"was refused line {index} by NVDA"
 	line = info.copy()
 	line.expand(textInfos.UNIT_LINE)
 	speech.speakTextInfo(line, unit=textInfos.UNIT_LINE, reason=controlTypes.OutputReason.CARET)
+	return f"went to line {index}"
 
 
 # Watching the caret, Enter and output.
@@ -353,7 +427,7 @@ def settle(obj, final: bool = False) -> None:
 # The commands.
 
 
-def _sayOutcome(outcome: terminalMarks.Outcome) -> None:
+def _sayOutcome(outcome: terminalMarks.Outcome) -> str:
 	if outcome is terminalMarks.Outcome.WAITING:
 		# Translators: reported when asked for a terminal's latest output before any has arrived.
 		ui.message(_("Still waiting for output"))
@@ -364,11 +438,13 @@ def _sayOutcome(outcome: terminalMarks.Outcome) -> None:
 		# Translators: reported when the start of a terminal's latest output cannot be found, such as
 		# after a menu was redrawn or the output scrolled out of the terminal.
 		ui.message(_("Output not found"))
+	return f"said the latest output is {outcome.value}"
 
 
-def _sayNoOutput() -> None:
+def _sayNoOutput() -> str:
 	# Translators: reported when a command in a terminal printed nothing.
 	ui.message(_("No output"))
+	return "said no output"
 
 
 def _outputLine(
@@ -376,9 +452,8 @@ def _outputLine(
 	placed: terminalMarks.Placed,
 	everything: list[terminalMarks.Placed],
 ) -> int:
-	""":return: the first line with text of a command's output, before the next command or mark."""
-	end = next((item.promptAt for item in everything if item.promptAt > placed.promptAt), len(lines))
-	return terminalMarks.firstLineWithText(lines, placed.outputAt, end)
+	""":return: the first line with text of a command's output."""
+	return terminalMarks.outputSpan(lines, placed, everything)[0]
 
 
 def readSettled(obj) -> tuple[str, list[str]]:
@@ -391,39 +466,61 @@ def readSettled(obj) -> tuple[str, list[str]]:
 	return readAll(obj)
 
 
-def goToLatestOutput(obj) -> None:
-	"""Go to where the latest output starts; pressed again, to the line its Enter was pressed on."""
+def goToLatestOutput(obj) -> str:
+	"""Go to where the latest output starts; pressed again, to the line its Enter was pressed on.
+
+	:return: what happened, for the log, as each command here returns.
+	"""
 	raw, lines = readSettled(obj)
 	pane = paneOf(obj)
 	outcome, placed = pane.latest(lines)
 	if placed is None:
-		_sayOutcome(outcome)
-		return
+		return _sayOutcome(outcome)
 	if getLastScriptRepeatCount() > 0:
-		jumpTo(obj, raw, lines, placed.promptAt)
-	elif not placed.mark.hasOutput:
-		_sayNoOutput()
-	else:
-		jumpTo(obj, raw, lines, _outputLine(lines, placed, pane.everything(lines)))
+		return jumpTo(obj, raw, lines, placed.promptAt)
+	if not placed.mark.hasOutput:
+		return _sayNoOutput()
+	return jumpTo(obj, raw, lines, _outputLine(lines, placed, pane.everything(lines)))
 
 
-def goToCommand(obj, forward: bool) -> None:
+def openLatestOutput(obj) -> str:
+	"""Open the latest output alone in browse mode, under the line its Enter was pressed on."""
+	_raw, lines = readSettled(obj)
+	pane = paneOf(obj)
+	outcome, placed = pane.latest(lines)
+	if placed is None:
+		return _sayOutcome(outcome)
+	start, end = terminalMarks.outputSpan(lines, placed, pane.everything(lines))
+	if not placed.mark.hasOutput or start == end:
+		return _sayNoOutput()
+	heading = lines[placed.promptAt] if 0 <= placed.promptAt < placed.outputAt else None
+	ui.browseableMessage(
+		terminalCopy.buildOutputHtml(heading, lines[start:end]),
+		# Translators: the title of the window showing a terminal's latest output alone.
+		title=_("Latest output"),
+		isHtml=True,
+	)
+	return f"opened lines {start} to {end - 1}"
+
+
+def goToCommand(obj, forward: bool) -> str:
 	"""Go to the line of the next or previous command from the review cursor."""
 	raw, lines = readSettled(obj)
 	index = reviewLine(obj)
 	pane = paneOf(obj)
 	placed = pane.commandAfter(lines, index) if forward else pane.commandBefore(lines, index)
 	if placed is not None:
-		jumpTo(obj, raw, lines, placed.promptAt)
-	elif forward:
+		return jumpTo(obj, raw, lines, placed.promptAt)
+	if forward:
 		# Translators: reported when there is no command below the review cursor in a terminal.
 		ui.message(_("No next command"))
-	else:
-		# Translators: reported when there is no command above the review cursor in a terminal.
-		ui.message(_("No previous command"))
+		return f"found no command after line {index}"
+	# Translators: reported when there is no command above the review cursor in a terminal.
+	ui.message(_("No previous command"))
+	return f"found no command before line {index}"
 
 
-def goToThisOutput(obj) -> None:
+def goToThisOutput(obj) -> str:
 	"""From a command's line, go to where its output starts."""
 	raw, lines = readSettled(obj)
 	index = reviewLine(obj)
@@ -440,20 +537,22 @@ def goToThisOutput(obj) -> None:
 		# Translators: reported when asked for a command's output while not on a command's line in a
 		# terminal.
 		ui.message(_("Not on a command"))
-		return
+		return f"found no command on line {index}"
 	if not placed.mark.hasOutput:
-		_sayNoOutput()
-		return
-	jumpTo(obj, raw, lines, _outputLine(lines, placed, everything))
+		return _sayNoOutput()
+	return jumpTo(obj, raw, lines, _outputLine(lines, placed, everything))
 
 
-def _run(command, *args) -> None:
+def _run(command, obj, *args) -> None:
 	try:
-		command(*args)
+		result = command(obj, *args)
 	except Exception:
 		log.debugWarning("BrlMultiline: a terminal command failed", exc_info=True)
 		# Translators: reported when a terminal command could not read the terminal.
 		ui.message(_("Could not read the terminal"))
+		return
+	if isDebugLogging():
+		log.debug(f"BrlMultiline: terminal command {command.__name__} {result}; {describePane(obj)}")
 
 
 class TerminalReading(NVDAObject):
@@ -469,6 +568,15 @@ class TerminalReading(NVDAObject):
 	)
 	def script_openTerminalCopy(self, gesture):
 		openCopy(self)
+
+	@script(
+		# Translators: input help message for a command.
+		description=_("Terminal: Open the latest output alone in browse mode"),
+		category=SCRIPT_CATEGORY,
+		gestures=["kb:NVDA+alt+shift+b"],
+	)
+	def script_openTerminalLatestOutput(self, gesture):
+		_run(openLatestOutput, self)
 
 	@script(
 		# Translators: input help message for a command.
@@ -514,6 +622,7 @@ class TerminalReading(NVDAObject):
 
 	def event_gainFocus(self):
 		super().event_gainFocus()
+		notePaneFocus(self)
 		noteCaret(self)
 
 	def event_caret(self):

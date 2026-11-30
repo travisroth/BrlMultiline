@@ -39,6 +39,13 @@ to make room for output; see `Pane.settle`."""
 FOLLOWING_LINES = 1
 """How many lines of its output a mark keeps, to be told from a quoted copy of the lines above it."""
 
+FOOTER_LINES = 20
+"""How many of the lines after its output a mark keeps, from the first."""
+
+FOOTER_SLACK = 3
+"""How many more lines than its footer had are searched from the end for it, for a status line that
+has grown."""
+
 ENTER_KEYS = frozenset({"enter", "numpadenter"})
 SUBMITTING_SCRIPTS = frozenset({"script_flush_queuedChars"})
 """The commands an Enter in a terminal may have and still be a submission: NVDA's own, which sends
@@ -114,6 +121,16 @@ class Mark:
 	hasOutput: bool
 	following: tuple[str, ...] = ()
 	"""The first lines of the output, where there was output when the mark was made."""
+	footer: tuple[str, ...] = ()
+	"""The lines that followed the output when the mark was made: a fresh prompt, or an input box
+	and status line. See `outputSpan`."""
+	inputAt: int = 0
+	"""The index in `footer` of the line the caret was on: the prompt, or the input line."""
+
+	@property
+	def isFromPrompt(self) -> bool:
+		"""Whether this is a command found by its prompt alone, not an Enter the add-on watched."""
+		return self.sequence == 0
 
 
 @dataclass(frozen=True)
@@ -333,6 +350,7 @@ def promptCommands(lines, before: int | None = None) -> list[Placed]:
 	"""
 	stop = len(lines) if before is None else before
 	prompts = [index for index, line in enumerate(lines) if promptEnd(line) is not None]
+	size = len(withoutTrailingBlanks(lines))
 	found = []
 	for index, following in zip(prompts, [*prompts[1:], None]):
 		if index >= stop:
@@ -344,7 +362,8 @@ def promptCommands(lines, before: int | None = None) -> list[Placed]:
 		if end is None or not line[end:].strip():
 			continue
 		hasOutput = any(lines[index + 1 : min(following, stop) if following is not None else stop])
-		mark = Mark(0, MarkKind.COMMAND, (), -1, hasOutput)
+		footer = tuple(lines[following:size]) if following is not None else ()
+		mark = Mark(0, MarkKind.COMMAND, (), -1, hasOutput, footer=footer)
 		found.append(Placed(mark, index + 1, index))
 	return found
 
@@ -356,6 +375,63 @@ def firstLineWithText(lines, start: int, end: int | None = None) -> int:
 		if lines[index]:
 			return index
 	return start
+
+
+def isEmptyPrompt(line: str) -> bool:
+	""":return: whether a line is a prompt with nothing typed after it."""
+	end = promptEnd(line)
+	return end is not None and not line[end:].strip()
+
+
+def findFooter(lines, footer, inputAt: int, start: int) -> int:
+	""":return: where a footer begins in the last lines, judged as `outputSpan` says; the end of the
+	lines where it is not there.
+
+	:param lines: all the terminal's lines, without the blank lines after the last with text.
+	:param footer: the footer's lines.
+	:param inputAt: the index in `footer` of the input line.
+	:param start: the first line it may begin at.
+	"""
+	above = footer[:inputAt]
+	for index in range(len(lines) - inputAt - 1, max(start, len(lines) - len(footer) - FOOTER_SLACK) - 1, -1):
+		if tuple(lines[index : index + inputAt]) == above and lines[index + inputAt].startswith(
+			footer[inputAt],
+		):
+			return index
+	return len(lines)
+
+
+def outputSpan(lines, placed: Placed, everything: list[Placed]) -> tuple[int, int]:
+	"""Where a command's output is in the terminal's lines now.
+
+	It starts at its first line with text and ends at the next command or mark. The last one ends
+	where its footer is seen again near the end: its lines down to the input line as they were, and
+	the input line as it was or with typing after it. The lines below the input line, such as a
+	status line, may have changed. A footer not seen again has been replaced, as by a question a
+	program asks in place of its input box, and the output runs to the end. With no footer, a prompt being typed on at the end is left out. Blank lines and empty
+	prompts at the end are left out too.
+
+	:param lines: all the terminal's lines.
+	:param placed: the command or mark, from `everything`.
+	:param everything: every command and mark, from `Pane.everything`.
+	:return: the index of its first line and of the line after its last; equal where it has none.
+	"""
+	lines = withoutTrailingBlanks(lines)
+	later = next((item.promptAt for item in everything if item.promptAt > placed.promptAt), None)
+	footer = placed.mark.footer
+	if later is not None:
+		end = later
+	elif footer:
+		end = findFooter(lines, footer, placed.mark.inputAt, placed.outputAt)
+	else:
+		end = len(lines)
+		if end > placed.outputAt and promptEnd(lines[end - 1]) is not None:
+			end -= 1
+	end = min(end, len(lines))
+	start = firstLineWithText(lines, placed.outputAt, end)
+	while end > start and (not lines[end - 1] or isEmptyPrompt(lines[end - 1])):
+		end -= 1
+	return start, max(start, end)
 
 
 class Pane:
@@ -446,10 +522,12 @@ class Pane:
 			if body and promptEnd(body[-1]) is not None:
 				body = body[:-1]
 			kind = MarkKind.COMMAND if end is not None else MarkKind.INPUT
-			mark = self._makeMark(lines, outputAt, kind, -1, body)
+			mark = self._makeMark(lines, outputAt, kind, -1, body, lines[outputAt + len(body) :], 0)
 		else:
 			inserted = len(lines) - offset - len(before)
-			mark = self._makeMark(lines, outputAt, MarkKind.INPUT, 0, lines[outputAt : outputAt + inserted])
+			body = lines[outputAt : outputAt + inserted]
+			footer = lines[outputAt + len(body) :]
+			mark = self._makeMark(lines, outputAt, MarkKind.INPUT, 0, body, footer, anchor - start)
 		if mark is None:
 			return self._finish(Outcome.NOT_FOUND)
 		self.marks.append(mark)
@@ -461,7 +539,16 @@ class Pane:
 		self.outcome = outcome
 		return outcome
 
-	def _makeMark(self, lines, outputAt: int, kind: MarkKind, promptOffset: int, body) -> Mark | None:
+	def _makeMark(
+		self,
+		lines,
+		outputAt: int,
+		kind: MarkKind,
+		promptOffset: int,
+		body,
+		footer,
+		inputAt: int,
+	) -> Mark | None:
 		count = CONTEXT_LINES
 		while (
 			count < MAX_CONTEXT_LINES
@@ -474,7 +561,9 @@ class Pane:
 		hasOutput = any(body)
 		following = tuple(body[:FOLLOWING_LINES]) if hasOutput else ()
 		self._sequence += 1
-		return Mark(self._sequence, kind, context, promptOffset, hasOutput, following)
+		footer = tuple(footer[:FOOTER_LINES])
+		inputAt = min(max(0, inputAt), max(0, len(footer) - 1))
+		return Mark(self._sequence, kind, context, promptOffset, hasOutput, following, footer, inputAt)
 
 	def placeAll(self, lines) -> list[Placed]:
 		"""Find every mark in the terminal's lines now. See decision 7.
@@ -562,6 +651,13 @@ class Pane:
 				return Outcome.MARKED, placed
 			break
 		return Outcome.NOT_FOUND, None
+
+	def isNewestFound(self, lines) -> bool:
+		""":return: whether the newest mark is found in these lines."""
+		if not self.marks:
+			return False
+		placed = self.placeAll(lines)
+		return bool(placed) and placed[-1].mark is self.marks[-1]
 
 	def commands(self, lines) -> list[Placed]:
 		""":return: the commands, marked or found by their prompt, oldest first."""

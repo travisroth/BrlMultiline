@@ -50,6 +50,28 @@ class TestBuildHtml(unittest.TestCase):
 	def test_quotesAreLeftAsTheyAre(self):
 		self.assertEqual(terminalCopy.buildHtml(["say \"hi\" 'there'"]), "<pre>say \"hi\" 'there'</pre>")
 
+	def test_headingsSplitThePreformattedText(self):
+		page = terminalCopy.buildHtml(["intro", "PS> echo <7>", "7", "PS> cls"], {1: 2, 3: 3})
+		self.assertEqual(page, "<pre>intro</pre><h2>PS&gt; echo &lt;7&gt;</h2><pre>7</pre><h3>PS&gt; cls</h3>")
+
+	def test_aHeadingOnTheFirstLineHasNothingBeforeIt(self):
+		self.assertEqual(terminalCopy.buildHtml(["PS> dir", "a"], {0: 2}), "<h2>PS&gt; dir</h2><pre>a</pre>")
+
+	def test_aHeadingPastTheLinesIsLeftOut(self):
+		self.assertEqual(terminalCopy.buildHtml(["a"], {5: 2}), "<pre>a</pre>")
+
+	def test_theOutputAloneIsUnderItsCommand(self):
+		self.assertEqual(terminalCopy.buildOutputHtml("PS> echo 7", ["7"]), "<h1>PS&gt; echo 7</h1><pre>7</pre>")
+		self.assertEqual(terminalCopy.buildOutputHtml(None, ["you: hi", "Hello."]), "<pre>you: hi\nHello.</pre>")
+
+	def test_watchedCommandsAreStrongerHeadingsThanOnesFoundByTheirPrompt(self):
+		watched = terminalMarks.Mark(1, terminalMarks.MarkKind.COMMAND, ("a",), -1, True)
+		guessed = terminalMarks.Mark(0, terminalMarks.MarkKind.COMMAND, (), -1, True)
+		headings = terminalCopy.commandHeadings(
+			[terminalMarks.Placed(guessed, 2, 1), terminalMarks.Placed(watched, 6, 5)],
+		)
+		self.assertEqual(headings, {1: terminalCopy.FROM_PROMPT_LEVEL, 5: terminalCopy.MARKED_LEVEL})
+
 
 class TestScreenOnly(unittest.TestCase):
 	def test_theOlderConsolesAndPuttyReadTheirScreen(self):
@@ -136,6 +158,12 @@ class TestOpenCopy(unittest.TestCase):
 		):
 			patch.start()
 			self.addCleanup(patch.stop)
+		terminalReading.stop()
+		self.addCleanup(terminalReading.stop)
+
+	def test_commandsFoundByTheirPromptAreHeadings(self):
+		terminalReading.openCopy(FakeTerminal("PS C:\\> echo 7   \n7\nPS C:\\> dir\n"))
+		self.assertEqual(self.opened[0][0], "<h3>PS C:\\&gt; echo 7</h3><pre>7\nPS C:\\&gt; dir</pre>")
 
 	def test_theScrollbackOpensAsEscapedHtml(self):
 		terminalReading.openCopy(FakeTerminal("PS C:\\> echo <b>   \n<b>\n\n", type("UIATextInfo", (), {})))
@@ -166,6 +194,7 @@ class TestTheCommands(unittest.TestCase):
 	def test_theyAreInInputGesturesWithDefaultKeys(self):
 		for name, gesture in (
 			("script_openTerminalCopy", "kb:NVDA+alt+b"),
+			("script_openTerminalLatestOutput", "kb:NVDA+alt+shift+b"),
 			("script_terminalLatestOutput", "kb:NVDA+alt+o"),
 			("script_terminalPreviousCommand", "kb:NVDA+alt+pageUp"),
 			("script_terminalNextCommand", "kb:NVDA+alt+pageDown"),
@@ -527,6 +556,137 @@ class TestWatching(TerminalPositions):
 		with mock.patch.object(terminalReading, "reviewLine", return_value=1):
 			terminalReading.goToThisOutput(self.terminal)
 		self.assertEqual(self.said, ["Not on a command"])
+
+	def openLatest(self):
+		opened = []
+		with mock.patch.object(
+			terminalReading.ui,
+			"browseableMessage",
+			side_effect=lambda message, **kwargs: opened.append((message, kwargs["title"])),
+			create=True,
+		):
+			terminalReading.openLatestOutput(self.terminal)
+		return opened
+
+	def test_openingTheLatestOutputAlone(self):
+		self.assertEqual(self.openLatest(), [])
+		self.assertEqual(self.said, ["No commands yet"])
+		self.pane.keepCopy(self.text, 0)
+		self.pane.enterPressed()
+		self.assertEqual(self.openLatest(), [])
+		self.assertEqual(self.said[-1], "Still waiting for output")
+		self.text += ["", "7", "<8>", "PS C:\\code> ec"]
+		self.assertEqual(
+			self.openLatest(),
+			[("<h1>PS C:\\code&gt; echo 7</h1><pre>7\n&lt;8&gt;</pre>", "Latest output")],
+		)
+
+	def test_aSilentCommandIsSaidNotOpened(self):
+		self.pane.keepCopy(self.text, 0)
+		self.pane.enterPressed()
+		self.text += ["PS C:\\code>"]
+		self.assertEqual(self.openLatest(), [])
+		self.assertEqual(self.said, ["No output"])
+
+	def test_theCopyHasAHeadingForAWatchedCommand(self):
+		self.pane.keepCopy(self.text, 0)
+		self.pane.enterPressed()
+		self.text += ["7", "PS C:\\code>"]
+		opened = []
+		with mock.patch.object(
+			terminalReading.ui,
+			"browseableMessage",
+			side_effect=lambda message, **kwargs: opened.append(message),
+			create=True,
+		):
+			terminalReading.openCopy(self.terminal)
+		self.assertEqual(opened, ["<h2>PS C:\\code&gt; echo 7</h2><pre>7\nPS C:\\code&gt;</pre>"])
+
+
+class TestPanesAcrossSwitches(unittest.TestCase):
+	"""Switching to another window and back, where the terminal may give its pane a new runtime id."""
+
+	def setUp(self):
+		terminalReading.stop()
+		self.addCleanup(terminalReading.stop)
+		self.texts = {}
+		patch = mock.patch.object(
+			terminalReading,
+			"readAll",
+			side_effect=lambda obj: ("", list(self.texts[id(obj)])),
+		)
+		patch.start()
+		self.addCleanup(patch.stop)
+		self.lines = ["Welcome", "PS C:\\code> echo 7"]
+		self.first = self.pane((1, 2), self.lines)
+		pane = terminalReading.paneOf(self.first)
+		pane.keepCopy(self.lines, 1)
+		pane.enterPressed()
+		self.lines += ["7", "PS C:\\code>"]
+		pane.settle(self.lines)
+		self.marked = pane
+
+	def pane(self, runtimeId, lines, window=7):
+		obj = object.__new__(terminalReading.TerminalReading)
+		obj.windowHandle = window
+		obj.UIAElement = types.SimpleNamespace(getRuntimeId=lambda: runtimeId)
+		self.texts[id(obj)] = lines
+		return obj
+
+	def test_aPaneGivenANewIdCarriesOnWithItsMarks(self):
+		again = self.pane((3, 4), self.lines)
+		self.assertIs(terminalReading.paneOf(again), self.marked)
+		self.assertEqual(len(self.marked.marks), 1)
+		self.assertNotIn(terminalReading.paneKey(self.first), terminalReading._panes)
+
+	def test_aPaneShowingOtherTextIsNew(self):
+		other = self.pane((3, 4), ["PS C:\\other> dir", "file.txt", "PS C:\\other>"])
+		self.assertIsNot(terminalReading.paneOf(other), self.marked)
+		self.assertIs(terminalReading.paneOf(self.first), self.marked)
+
+	def test_aPaneInAnotherWindowIsNewThoughItShowsTheSame(self):
+		other = self.pane((3, 4), self.lines, window=9)
+		self.assertIsNot(terminalReading.paneOf(other), self.marked)
+
+	def test_aKnownIdIsNotReadAgain(self):
+		terminalReading.readAll.reset_mock()
+		terminalReading.paneOf(self.first)
+		terminalReading.readAll.assert_not_called()
+
+	def test_focusIsLoggedWithoutTheText(self):
+		del terminalReading.log.messages[:]
+		terminalReading.notePaneFocus(self.first)
+		terminalReading.notePaneFocus(self.pane((5, 6), ["nothing"], window=9))
+		logged = [message for level, message in terminalReading.log.messages if "gained focus" in message]
+		self.assertEqual(len(logged), 2)
+		self.assertIn("focus, known; pane ('uia', (1, 2)), 1 marks, 1 found, latest output marked", logged[0])
+		self.assertIn("focus, new; pane ('uia', (5, 6)), 0 marks, 0 found", logged[1])
+		self.assertFalse(any("echo" in message for message in logged))
+
+	def commandLog(self, command, *args):
+		del terminalReading.log.messages[:]
+		with mock.patch.object(terminalReading.ui, "message"):
+			terminalReading._run(command, self.first, *args)
+		return [message for level, message in terminalReading.log.messages if "terminal command" in message]
+
+	def test_eachCommandLogsWhatItDidAndThePaneWithoutTheText(self):
+		with mock.patch.object(terminalReading, "reviewLine", return_value=0):
+			logged = self.commandLog(terminalReading.goToThisOutput)
+		self.assertEqual(
+			logged,
+			[
+				"BrlMultiline: terminal command goToThisOutput found no command on line 0; "
+				"pane ('uia', (1, 2)), 1 marks, 1 found, latest output marked",
+			],
+		)
+		with mock.patch.object(terminalReading, "jumpTo", return_value="went to line 2"):
+			logged = self.commandLog(terminalReading.goToLatestOutput)
+		self.assertIn("goToLatestOutput went to line 2;", logged[0])
+
+	def test_aCommandThatFailedLogsItsErrorAlone(self):
+		with mock.patch.object(terminalReading, "readSettled", side_effect=RuntimeError("COM")):
+			logged = self.commandLog(terminalReading.goToLatestOutput)
+		self.assertEqual(logged, ["BrlMultiline: a terminal command failed"])
 
 
 if __name__ == "__main__":

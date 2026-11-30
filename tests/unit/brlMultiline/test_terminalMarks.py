@@ -499,5 +499,114 @@ class TestRedrawsAndFooters(unittest.TestCase):
 		self.assertEqual(pane.marks, [])
 
 
+def span(pane, lines, placed=None):
+	""":return: the lines of the latest output, or of `placed`'s."""
+	if placed is None:
+		placed = pane.latest(lines)[1]
+	start, end = terminalMarks.outputSpan(lines, placed, pane.everything(lines))
+	return lines[start:end]
+
+
+class TestOutputSpans(unittest.TestCase):
+	"""Where a command's output ends, for opening it alone. Phase 3."""
+
+	def test_theFreshPromptIsNotOutputThoughTheReaderTypesOnIt(self):
+		shell = Shell()
+		shell.run("git log", ["", "commit 1", "Author: someone", ""])
+		self.assertEqual(span(shell.pane, shell.lines), ["commit 1", "Author: someone"])
+		shell.type("git sta")
+		self.assertEqual(span(shell.pane, shell.lines), ["commit 1", "Author: someone"])
+
+	def test_anOlderCommandEndsAtTheNextCommand(self):
+		shell = Shell()
+		shell.run("echo 7", ["7"])
+		shell.run("echo 8", ["8"])
+		first = shell.pane.everything(shell.lines)[0]
+		self.assertEqual(span(shell.pane, shell.lines, first), ["7"])
+
+	def test_emptyPromptsAfterTheOutputAreLeftOut(self):
+		shell = Shell()
+		shell.run("echo 7", ["7"])
+		shell.run("")
+		shell.run("")
+		self.assertEqual(span(shell.pane, shell.lines), ["7"])
+
+	def test_anInputBoxAndStatusLineStayOutAsTheReplyGrowsAboveThem(self):
+		pane = Pane()
+		history = ["Welcome to the tool", "", "you: earlier", "Earlier answer."]
+		box = ["+-----+", "| > ", "+-----+", "status: ready"]
+		pane.keepCopy([*history, "", "+-----+", "| > hello", "+-----+", "status: ready"], 6)
+		pane.enterPressed()
+		after = [*history, "", "you: hello", "Hi there.", "", *box]
+		self.assertIs(pane.settle(after), Outcome.MARKED)
+		self.assertEqual(pane.marks[-1].footer, tuple(box))
+		self.assertEqual(span(pane, after), ["you: hello", "Hi there."])
+		longer = [*history, "", "you: hello", "Hi there.", "More of the answer.", "", *box]
+		self.assertEqual(span(pane, longer), ["you: hello", "Hi there.", "More of the answer."])
+		typing = [
+			*history,
+			"",
+			"you: hello",
+			"Hi there.",
+			"",
+			"+-----+",
+			"| > next",
+			"+-----+",
+			"status: 12k",
+		]
+		self.assertEqual(span(pane, typing), ["you: hello", "Hi there."])
+
+	def chat(self):
+		"""A chat program: a reply above a rule, an input line and a status line."""
+		pane = Pane()
+		history = ["Welcome", "", "you: earlier", "Earlier answer.", ""]
+		pane.keepCopy([*history, "-----", "$ read the notes", "? for shortcuts"], 6)
+		pane.enterPressed()
+		after = [*history, "you: read the notes", "Reading them.", "", "-----", "$", "? for shortcuts"]
+		self.assertIs(pane.settle(after), Outcome.MARKED)
+		self.assertEqual(pane.marks[-1].inputAt, 1)
+		return pane, [*history, "you: read the notes", "Reading them.", ""]
+
+	def test_aQuestionAskedInPlaceOfTheInputLineIsKeptWhole(self):
+		pane, top = self.chat()
+		question = [
+			"-----",
+			"Allow this read outside the working directories?",
+			"1. Yes",
+			"2. Yes, and keep allowing them",
+			"3. No, and block them",
+			"4. No, and ask again next time",
+			"Enter 1 to 4",
+		]
+		self.assertEqual(
+			span(pane, [*top, *question]), ["you: read the notes", "Reading them.", "", *question],
+		)
+
+	def test_aStatusLineThatChangedIsStillLeftOut(self):
+		pane, top = self.chat()
+		changed = [*top, "-----", "$ and the readme", "esc to interrupt", "tokens: 3k"]
+		self.assertEqual(span(pane, changed), ["you: read the notes", "Reading them."])
+
+	def test_aLineLikeTheInputLineInTheReplyIsNotTakenForIt(self):
+		pane, top = self.chat()
+		reply = ["Run this:", "$ npm test"]
+		question = ["Run npm test?", "1. Yes", "2. No"]
+		self.assertEqual(span(pane, [*top, *reply, *question])[-1], "2. No")
+
+	def test_aCommandFoundByItsPromptEndsAtTheNextPrompt(self):
+		lines = [f"{PROMPT} echo 7", "7", "", f"{PROMPT} dir"]
+		self.assertEqual(span(Pane(), lines), ["7"])
+
+	def test_aSilentCommandHasNoLines(self):
+		shell = Shell()
+		shell.run("cd src")
+		self.assertEqual(span(shell.pane, shell.lines), [])
+
+	def test_blankRowsAfterTheTextDoNotMoveTheEnd(self):
+		shell = Shell()
+		shell.run("echo 7", ["7"])
+		self.assertEqual(span(shell.pane, [*shell.lines, "", ""]), ["7"])
+
+
 if __name__ == "__main__":
 	unittest.main()

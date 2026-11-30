@@ -15,7 +15,9 @@ Windows Terminal: it opens as quickly as NVDA's other browse mode messages. Phas
 going to them, built and confirmed in Windows Terminal with the Monarch, then revised for a
 review; "How phase 2 is built" says where it settled what the decisions left open, what the
 hardware runs found, and what the review changed, and the revision is not yet tried on hardware.
-"Review of the first draft" says what the review of the plan changed.
+Phase 3, headings in the copy and the latest output alone, built and not yet tried on hardware;
+"How phase 3 is built" has the details. "Review of the first draft" says what the review of the
+plan changed.
 
 ## The problem
 
@@ -241,8 +243,8 @@ chosen to keep any of it.
 Names are provisional; gestures are decided when they are built, with Monarch bindings in the
 layered keys.
 
-1. Open the terminal's text in browse mode.
-2. Open the latest command's output in browse mode.
+1. Open the terminal's text in browse mode: NVDA+Alt+B.
+2. Open the latest command's output in browse mode: NVDA+Alt+Shift+B.
 3. Go to the start of the latest output. Pressed again, that command's prompt line.
 4. Previous command, next command: the review cursor to that command's prompt line.
 5. Go to the start of this command's output, from a prompt line.
@@ -488,6 +490,57 @@ For the next Monarch run, in both of Windows Terminal's modes: two fast commands
 panes while a command is still running; and a Claude Code status line redrawn before any reply.
 The pass is the right destination or an honest "not found", never another command's output.
 
+## How phase 3 is built
+
+1. **Headings in the copy.** NVDA+Alt+B judges a waiting Enter first, then makes each command's
+   line a heading, with the text between them preformatted as before. A command whose Enter the
+   add-on watched is a level 2 heading; one found by its prompt alone, a weaker boundary, is level
+   3, so browse mode's 2 moves only between watched commands and h between all of them. Input marks
+   make no heading (decision 8): an Enter in Claude Code or an answer to a question is reached by
+   NVDA+Alt+O, not from the copy.
+2. **The latest output alone.** NVDA+Alt+Shift+B opens the latest output in browse mode, titled
+   "Latest output", under a level 1 heading holding the line its Enter was pressed on. Where the
+   output starts by showing the reader's input again, as in Claude Code, there is no heading, since
+   that line is the output's first. It says "Still waiting for output", "Output not found", "No
+   commands yet" or "No output" where NVDA+Alt+O would, and opens nothing.
+3. **Where output ends.** A command's output ends at the next command or mark. The newest has none
+   after it, so a mark keeps the lines that followed its output when it was made, its footer: a
+   shell's fresh prompt, or a program's input box and status line, and which of them the caret was
+   on. The output ends where that footer is seen again near the end, its lines down to the caret's
+   as they were and the caret's line with or without typing after it; the lines below, such as a
+   status line, may have changed. Where it is not seen, the program has put something else there,
+   such as a question, and the output runs to the end, question and all. Where nothing followed,
+   as for a command still printing when it was judged, a prompt line at the end is left out
+   instead. Blank lines and empty prompts at the end are left out too. A command found by its
+   prompt ends at the prompt after it. NVDA+Alt+O and NVDA+Alt+Shift+O use the same span for where
+   output starts.
+
+   The first hardware run kept only how many lines the footer had, and cut that many from the end.
+   A Claude Code permission request, asked in place of the input line, lost its last choice and the
+   line asking for a number.
+4. **A pane is known by its text where its id changes.** Marks are kept by the pane's UIA runtime
+   id (decision 7), which Windows Terminal may give anew when it rebuilds the pane's automation
+   object. The window handle lasts as long as the window but is shared by its tabs and panes, and
+   the process by every window. So where a pane's id is new, the panes known in the same window are
+   tried, most recently used first, and the one whose newest mark is found in this pane's text is
+   carried on under the new id. That reads the text once, the first time the new id is seen. Two
+   panes showing the same lines would be taken for one. Each time a terminal gains focus, NVDA's
+   log at debug level says the pane's id, whether it was known, how many marks it has and how many
+   are found, and what the latest output command would say, never the text. Each terminal command
+   logs the same, after what it did: the line it went to, the lines it opened, or what it said
+   instead.
+
+   Reported from hardware: after switching to another window and back, a terminal running Claude
+   Code had forgotten its marks. Whether its id had changed, or Claude Code had redrawn its
+   conversation so each mark was found twice and so not at all (item 5 of phase 2), is what the
+   log line tells.
+5. **Not yet:** the copy opening at the latest output. `ui.browseableMessage` opens at the top, and
+   the reader moves with browse mode's heading keys.
+
+For the Monarch: NVDA+Alt+B after a few commands, moving by h and 2; NVDA+Alt+Shift+B after
+`git --no-pager log -3`, after a silent command, and after a Claude Code reply, where it should
+hold the reader's message and the reply and none of the input box.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already
@@ -509,6 +562,14 @@ The pass is the right destination or an honest "not found", never another comman
    review hold, not to this plan.
 6. **Should the start of output skip blank lines?** Most commands print one first. Phase 2 lands
    on the first line that has text; the hardware check says whether that is right.
+7. **Should a chat program's turns be headings and commands?** Decision 8 makes only command marks
+   headings, and moves between only them. It was written before phase 0 showed what any chat
+   program's lines look like, to keep out the Enters that answer a question or choose from a menu,
+   whose line says nothing as a heading ("y", "2"). But an Enter whose output starts by showing the
+   reader's input again above an input box (decision 5's "inserted above") is a turn in a
+   conversation, in any program laid out that way, and its first line is the reader's message.
+   Those could be level 2 headings and stops for previous and next command, kept apart from the
+   answers to questions, which are "written after".
 
 ## Review of the first draft
 
