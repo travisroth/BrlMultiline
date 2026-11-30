@@ -481,7 +481,7 @@ class TestRedrawsAndFooters(unittest.TestCase):
 		_, placed = pane.latest(after)
 		self.assertEqual(placed.outputAt, after.index("you: hello"))
 		self.assertEqual(placed.promptAt, placed.outputAt)
-		self.assertIs(placed.mark.kind, MarkKind.INPUT)
+		self.assertIs(placed.mark.kind, MarkKind.TURN)
 
 	def test_leavingAFullScreenProgramIsNotFound(self):
 		pane = Pane()
@@ -497,6 +497,64 @@ class TestRedrawsAndFooters(unittest.TestCase):
 		pane.enterPressed()
 		self.assertIs(pane.settle(["first", "second", "", "~", "-- INSERT --"]), Outcome.WAITING)
 		self.assertEqual(pane.marks, [])
+
+
+class Chat:
+	"""A chat program: turns above a rule, an input line and a status line."""
+
+	def __init__(self):
+		self.pane = Pane()
+		self.lines = ["Welcome", "", "Tips for getting started", "Run /help for help."]
+		self.footer = ["-----", "$", "? for shortcuts"]
+
+	def send(self, message: str, reply) -> Outcome:
+		"""Type a message, press Enter, and let the turn, a blank line first, appear above the rule."""
+		self.pane.keepCopy([*self.lines, "-----", f"$ {message}", "? for shortcuts"], len(self.lines) + 1)
+		self.pane.enterPressed()
+		self.lines += ["", f"you: {message}", *reply]
+		return self.pane.settle(self.screen())
+
+	def screen(self):
+		return [*self.lines, *self.footer]
+
+
+class TestChatTurns(unittest.TestCase):
+	"""An Enter whose output shows the reader's input again above an input box. Open question 7."""
+
+	def test_aTurnIsMarkedOnTheReadersMessagePastTheBlankLineBeforeIt(self):
+		chat = Chat()
+		self.assertIs(chat.send("hello", ["Hi there."]), Outcome.MARKED)
+		_, placed = chat.pane.latest(chat.screen())
+		self.assertIs(placed.mark.kind, MarkKind.TURN)
+		self.assertEqual(chat.screen()[placed.promptAt], "you: hello")
+
+	def test_turnsAreMovedBetweenAsCommandsAre(self):
+		chat = Chat()
+		chat.send("hello", ["Hi there."])
+		chat.send("and again", ["Again."])
+		screen = chat.screen()
+		turns = chat.pane.commands(screen)
+		self.assertEqual([screen[placed.promptAt] for placed in turns], ["you: hello", "you: and again"])
+		self.assertEqual(chat.pane.commandBefore(screen, len(screen) - 1).promptAt, screen.index("you: and again"))
+		self.assertEqual(chat.pane.commandAfter(screen, 0).promptAt, screen.index("you: hello"))
+
+	def test_aTurnsOutputIsItsMessageAndReply(self):
+		chat = Chat()
+		chat.send("hello", ["Hi there."])
+		chat.send("and again", ["", "Again."])
+		screen = chat.screen()
+		first, second = chat.pane.everything(screen)
+		self.assertEqual(span(chat.pane, screen, first), ["you: hello", "Hi there."])
+		self.assertEqual(span(chat.pane, screen), ["you: and again", "", "Again."])
+
+	def test_anAnswerToAQuestionIsStillNotATurn(self):
+		# Written after the line Enter was pressed on, with no input box: `npm init`'s questions.
+		pane = Pane()
+		pane.keepCopy(["package name: (code) demo"], 0)
+		pane.enterPressed()
+		pane.settle(["package name: (code) demo", "version: (1.0.0)"])
+		self.assertIs(pane.marks[-1].kind, MarkKind.INPUT)
+		self.assertEqual(pane.commands(["package name: (code) demo", "version: (1.0.0)"]), [])
 
 
 def span(pane, lines, placed=None):

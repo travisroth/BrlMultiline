@@ -89,9 +89,13 @@ class Outcome(enum.Enum):
 
 class MarkKind(enum.Enum):
 	COMMAND = "command"
-	"""Made where the Enter's line starts with a prompt. Only these are moved between."""
+	"""Made where the Enter's line starts with a prompt."""
+	TURN = "turn"
+	"""Made where the output starts by showing the reader's input again above an input box, as a
+	chat program does: a turn in a conversation."""
 	INPUT = "input"
-	"""Made for any other Enter that wrote output, such as answering a question."""
+	"""Made for any other Enter that wrote output, such as answering a question. Only these are not
+	moved between or made headings."""
 
 
 @dataclass(frozen=True)
@@ -525,9 +529,12 @@ class Pane:
 			mark = self._makeMark(lines, outputAt, kind, -1, body, lines[outputAt + len(body) :], 0)
 		else:
 			inserted = len(lines) - offset - len(before)
-			body = lines[outputAt : outputAt + inserted]
-			footer = lines[outputAt + len(body) :]
-			mark = self._makeMark(lines, outputAt, MarkKind.INPUT, 0, body, footer, anchor - start)
+			footer = lines[outputAt + inserted :]
+			# On the turn's first line with text, so its heading and the line moved to say something.
+			first = firstLineWithText(lines, outputAt, outputAt + inserted)
+			body = lines[first : outputAt + inserted]
+			outputAt = first
+			mark = self._makeMark(lines, outputAt, MarkKind.TURN, 0, body, footer, anchor - start)
 		if mark is None:
 			return self._finish(Outcome.NOT_FOUND)
 		self.marks.append(mark)
@@ -660,8 +667,8 @@ class Pane:
 		return bool(placed) and placed[-1].mark is self.marks[-1]
 
 	def commands(self, lines) -> list[Placed]:
-		""":return: the commands, marked or found by their prompt, oldest first."""
-		return [placed for placed in self.everything(lines) if placed.mark.kind is MarkKind.COMMAND]
+		""":return: the commands, marked or found by their prompt, and the chat turns, oldest first."""
+		return [placed for placed in self.everything(lines) if placed.mark.kind is not MarkKind.INPUT]
 
 	def commandBefore(self, lines, index: int) -> Placed | None:
 		""":return: the nearest command whose prompt line is above line `index`."""

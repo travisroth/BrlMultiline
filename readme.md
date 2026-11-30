@@ -1758,6 +1758,10 @@ terminal that was already open, are found by their PowerShell, cmd or bash promp
 anywhere else that prints something, such as answering a question, still counts as the latest
 output.
 
+In a chat program such as Claude Code, which shows your message again above its input box, each
+message you send is a turn. Turns count as commands: previous and next command move between your
+messages, and in the copy each one is a heading.
+
 **Terminal: Moves the review cursor to where the latest output starts.** NVDA+Alt+O. Pressed
 twice, goes to the line you pressed Enter on. If the output has not arrived yet it says "Still
 waiting for output"; if the command printed nothing, "No output"; and if the place cannot be

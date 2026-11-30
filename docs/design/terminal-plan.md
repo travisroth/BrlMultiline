@@ -188,12 +188,18 @@ AI explanations, tables found by spacing) is left alone.
    `PS <path>> `, cmd's `<drive>:\<path>>`, bash's `<user>@<host>:<path>$ `. Claude Code's
    markers join the set only once phase 0 shows what its lines look like in the buffer.
    1. **A command mark** is made where the line the Enter was pressed on starts with a prompt
-      shape. Only command marks are moved between by previous and next command, and only they
+      shape. Command marks and turn marks are moved between by previous and next command, and
       become headings in the frozen copy.
-   2. **An input mark** is made for any other Enter that decision 5 finds wrote output, such as
+   2. **A turn mark** is made where decision 5 finds output inserted above the caret's region: a
+      program with an input box showing the reader's input again, as a chat program does. It is
+      placed on the turn's first line with text, the reader's message, so the heading and the line
+      moved to say something. It is told by the layout, not by any one program's text, so any chat
+      program laid out that way makes them (open question 7).
+   3. **An input mark** is made for any other Enter that decision 5 finds wrote output, such as
       answering `npm init`'s next question or choosing from a menu that prints its result. It is
       used only by "go to the start of the latest output", so the reader can still find what a
-      choice printed, and it never adds an entry to the list of commands.
+      choice printed, and it never adds an entry to the list of commands: its line, "y" or "2",
+      says nothing as a heading.
 
    Prompt shapes also find the commands run before the add-on listened, as boundaries weaker
    than marks; the frozen copy's headings say which they are.
@@ -394,8 +400,8 @@ lines above the prompt changing, which fits its input box, unconfirmed), the not
 7. **Prompts are the built-in shapes only**, each after any number of the prefixes an
    environment or a remote session adds: conda's or a virtual environment's `(base) `, and
    PowerShell remoting's `[server]: `. Learning them from the reader's prompt is phase 4. An
-   Enter in Claude Code makes an input mark, so it is found by the latest output command but not
-   by previous and next command. In screen reader mode Claude Code shows the reader's messages
+   Enter in Claude Code makes a turn mark (phase 3), not a command mark, since its line has no
+   prompt shape. In screen reader mode Claude Code shows the reader's messages
    as `you: ` lines and its input as `$ ` followed by a no-break space; neither is a shell prompt.
 8. **Commands already in the text are found by their prompt**, brought forward from phase 4: a
    terminal open before the add-on watched it has no marks. A line with a prompt shape and a
@@ -495,8 +501,9 @@ The pass is the right destination or an honest "not found", never another comman
 1. **Headings in the copy.** NVDA+Alt+B judges a waiting Enter first, then makes each command's
    line a heading, with the text between them preformatted as before. A command whose Enter the
    add-on watched is a level 2 heading; one found by its prompt alone, a weaker boundary, is level
-   3, so browse mode's 2 moves only between watched commands and h between all of them. Input marks
-   make no heading (decision 8): an Enter in Claude Code or an answer to a question is reached by
+   3, so browse mode's 2 moves only between watched commands and h between all of them. A chat
+   turn is a level 2 heading on the reader's message, and a stop for previous and next command, as
+   a command is (decision 8). Input marks make no heading: an answer to a question is reached by
    NVDA+Alt+O, not from the copy.
 2. **The latest output alone.** NVDA+Alt+Shift+B opens the latest output in browse mode, titled
    "Latest output", under a level 1 heading holding the line its Enter was pressed on. Where the
@@ -562,14 +569,15 @@ hold the reader's message and the reply and none of the input box.
    review hold, not to this plan.
 6. **Should the start of output skip blank lines?** Most commands print one first. Phase 2 lands
    on the first line that has text; the hardware check says whether that is right.
-7. **Should a chat program's turns be headings and commands?** Decision 8 makes only command marks
-   headings, and moves between only them. It was written before phase 0 showed what any chat
-   program's lines look like, to keep out the Enters that answer a question or choose from a menu,
-   whose line says nothing as a heading ("y", "2"). But an Enter whose output starts by showing the
+7. **Should a chat program's turns be headings and commands?** Answered yes. Decision 8 first made
+   only command marks headings and stops, written before phase 0 showed what any chat program's
+   lines look like, to keep out the Enters that answer a question or choose from a menu, whose
+   line says nothing as a heading ("y", "2"). But an Enter whose output starts by showing the
    reader's input again above an input box (decision 5's "inserted above") is a turn in a
-   conversation, in any program laid out that way, and its first line is the reader's message.
-   Those could be level 2 headings and stops for previous and next command, kept apart from the
-   answers to questions, which are "written after".
+   conversation, in any program laid out that way, and its first line is the reader's message. So
+   those are now turn marks, level 2 headings and stops for previous and next command, kept apart
+   from the answers to questions, which are "written after". Turns from before the add-on watched
+   are not found, since a chat program's lines have no prompt shape to find them by.
 
 ## Review of the first draft
 

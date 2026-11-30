@@ -72,6 +72,11 @@ class TestBuildHtml(unittest.TestCase):
 		)
 		self.assertEqual(headings, {1: terminalCopy.FROM_PROMPT_LEVEL, 5: terminalCopy.MARKED_LEVEL})
 
+	def test_aChatTurnIsAHeadingAsAWatchedCommandIs(self):
+		turn = terminalMarks.Mark(2, terminalMarks.MarkKind.TURN, ("a",), 0, True)
+		headings = terminalCopy.commandHeadings([terminalMarks.Placed(turn, 4, 4)])
+		self.assertEqual(headings, {4: terminalCopy.MARKED_LEVEL})
+
 
 class TestScreenOnly(unittest.TestCase):
 	def test_theOlderConsolesAndPuttyReadTheirScreen(self):
