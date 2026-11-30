@@ -608,14 +608,6 @@ class TestWatching(TerminalPositions):
 		self.assertEqual(opened, ["<h2>PS C:\\code&gt; echo 7</h2><pre>7\nPS C:\\code&gt;</pre>"])
 
 
-class TestStopping(unittest.TestCase):
-	def test_learnedPromptsAreForgottenAsTheAddOnStops(self):
-		terminalMarks.learnPrompt(terminalMarks.shapeOf("me@mac ~ %"))
-		self.assertIsNotNone(terminalMarks.promptEnd("me@mac ~ % ls"))
-		terminalReading.stop()
-		self.assertIsNone(terminalMarks.promptEnd("me@mac ~ % ls"))
-
-
 class TestPanesAcrossSwitches(unittest.TestCase):
 	"""Switching to another window and back, where the terminal may give its pane a new runtime id."""
 
@@ -642,15 +634,54 @@ class TestPanesAcrossSwitches(unittest.TestCase):
 	def pane(self, runtimeId, lines, window=7):
 		obj = object.__new__(terminalReading.TerminalReading)
 		obj.windowHandle = window
-		obj.UIAElement = types.SimpleNamespace(getRuntimeId=lambda: runtimeId)
+		obj.UIAElement = types.SimpleNamespace(getRuntimeId=lambda: runtimeId, CurrentProcessId=4)
 		self.texts[id(obj)] = lines
 		return obj
 
-	def test_aPaneGivenANewIdCarriesOnWithItsMarks(self):
+	def replace(self, obj):
+		"""Make an element no longer answer, as UIA's does once the terminal has replaced it."""
+		runtimeId = obj.UIAElement.getRuntimeId()
+
+		class Gone:
+			def getRuntimeId(self):
+				return runtimeId
+
+			@property
+			def CurrentProcessId(self):  # noqa: N802 - UIA's own spelling.
+				raise RuntimeError("element not available")
+
+		obj.UIAElement = Gone()
+
+	def test_aPaneWhoseElementWasReplacedCarriesOnWithItsMarks(self):
+		self.replace(self.first)
 		again = self.pane((3, 4), self.lines)
 		self.assertIs(terminalReading.paneOf(again), self.marked)
 		self.assertEqual(len(self.marked.marks), 1)
 		self.assertNotIn(terminalReading.paneKey(self.first), terminalReading._panes)
+
+	def test_twoLivePanesShowingTheSameTextStayApart(self):
+		other = self.pane((3, 4), self.lines)
+		self.assertIsNot(terminalReading.paneOf(other), self.marked)
+		self.assertIs(terminalReading.paneOf(self.first), self.marked)
+		self.assertIsNot(terminalReading.paneOf(other), self.marked)
+
+	def test_aFiredTimerIsForgotten(self):
+		callLaterQueue.pending.clear()
+		terminalReading.noteCaret(self.first)
+		self.assertEqual(len(terminalReading._timers), 1)
+		with mock.patch.object(terminalReading, "copyAroundCaret", return_value=(self.lines, 3)):
+			callLaterQueue.fire()
+		self.assertEqual(terminalReading._timers, {})
+
+	def test_aPaneDroppedFromTheCacheTakesItsTimersWithIt(self):
+		callLaterQueue.pending.clear()
+		terminalReading.noteCaret(self.first)
+		timer = callLaterQueue.pending[-1]
+		for number in range(terminalReading.MAX_PANES):
+			terminalReading.paneOf(self.pane((10, number), ["x"], window=20 + number))
+		self.assertNotIn(terminalReading.paneKey(self.first), terminalReading._panes)
+		self.assertEqual(terminalReading._timers, {})
+		self.assertTrue(timer.stopped)
 
 	def test_aPaneShowingOtherTextIsNew(self):
 		other = self.pane((3, 4), ["PS C:\\other> dir", "file.txt", "PS C:\\other>"])

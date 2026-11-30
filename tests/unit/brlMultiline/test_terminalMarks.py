@@ -700,11 +700,13 @@ ZSH = "me@mac ~/code %"
 class Zsh:
 	"""A shell whose prompt no built-in shape matches."""
 
-	def __init__(self):
-		self.lines = ["Last login: today", "", ZSH]
+	def __init__(self, prompt=ZSH):
+		self.lines = ["Last login: today", "", prompt]
+		self.prompt = prompt
 		self.pane = Pane()
 
-	def run(self, command, output=(), prompt=ZSH) -> Outcome:
+	def run(self, command, output=(), prompt=None) -> Outcome:
+		prompt = self.prompt if prompt is None else prompt
 		self.lines[-1] = f"{self.lines[-1]} {command}" if command else self.lines[-1]
 		start = max(0, len(self.lines) - 1 - terminalMarks.COPY_ABOVE)
 		self.pane.keepCopy(self.lines[start:], len(self.lines) - 1 - start)
@@ -714,36 +716,35 @@ class Zsh:
 
 
 class TestLearningPrompts(unittest.TestCase):
-	"""The reader's own prompt, learned from the Enters pressed at it. Phase 4."""
+	"""The reader's own prompt, learned from the Enters pressed at it, in its pane. Phase 4."""
 
 	def setUp(self):
-		terminalMarks.forgetLearnedPrompts()
-		self.addCleanup(terminalMarks.forgetLearnedPrompts)
 		self.shell = Zsh()
+
+	def promptEnd(self, line):
+		return terminalMarks.promptEnd(line, self.shell.pane.shapes)
 
 	def test_oneEnterIsNotEnoughToLearnAPrompt(self):
 		self.shell.run("ls", ["notes.txt"])
-		self.assertIsNone(terminalMarks.promptEnd(f"{ZSH} ls"))
+		self.assertIsNone(self.promptEnd(f"{ZSH} ls"))
 		self.assertEqual(self.shell.pane.commands(self.shell.lines), [])
 
 	def test_aPromptSeenAtTwoEntersIsLearnedAndTheirMarksBecomeCommands(self):
 		self.shell.run("ls", ["notes.txt"])
 		self.shell.run("cd src", prompt="me@mac ~/code/src %")
-		self.assertIsNotNone(terminalMarks.promptEnd("me@mac ~/elsewhere % make"))
+		self.assertIsNotNone(self.promptEnd("me@mac ~/elsewhere % make"))
 		commands = self.shell.pane.commands(self.shell.lines)
 		self.assertEqual([self.shell.lines[placed.promptAt] for placed in commands], [f"{ZSH} ls", f"{ZSH} cd src"])
 
-	def test_aSilentCommandBeforeLearningHasNoOutputAfter(self):
-		self.shell.run("ls", ["notes.txt"])
+	def test_theFreshPromptIsNotOutputEvenBeforeItIsLearned(self):
 		self.shell.run("cd src", prompt="me@mac ~/code/src %")
-		self.assertEqual(span(self.shell.pane, self.shell.lines), [])
-		first = self.shell.pane.everything(self.shell.lines)[0]
-		self.assertEqual(span(self.shell.pane, self.shell.lines, first), ["notes.txt"])
+		self.assertFalse(self.shell.pane.marks[-1].hasOutput)
+		self.shell.run("ls", ["notes.txt"], prompt="me@mac ~/code/src %")
+		self.assertEqual(span(self.shell.pane, self.shell.lines), ["notes.txt"])
 
 	def test_historyFromBeforeWatchingIsFoundOnceLearned(self):
 		history = [f"{ZSH} git status", "On branch main", f"{ZSH} make", "done"]
 		self.shell.lines = [*history, ZSH]
-		self.assertEqual(terminalMarks.promptCommands(self.shell.lines + ["x"]), [])
 		self.shell.run("ls", ["notes.txt"])
 		self.shell.run("pwd", ["/Users/me/code"])
 		found = [self.shell.lines[placed.promptAt] for placed in self.shell.pane.commands(self.shell.lines)]
@@ -757,13 +758,74 @@ class TestLearningPrompts(unittest.TestCase):
 		pane.keepCopy(["Hello, ada.", "Again? (y/n) y"], 1)
 		pane.enterPressed()
 		pane.settle(["Hello, ada.", "Again? (y/n) y", "Bye."])
-		self.assertEqual(terminalMarks._learned, [])
+		self.assertEqual(pane.learned, [])
 
 	def test_theBuiltInShapesAreNotLearnedAgain(self):
 		shell = Shell()
 		shell.run("echo 7", ["7"])
 		shell.run("echo 8", ["8"])
-		self.assertEqual(terminalMarks._learned, [])
+		self.assertEqual(shell.pane.learned, [])
+
+	def test_aPromptLearnedInOnePaneIsNotCountedInAnother(self):
+		self.shell.run("ls", ["notes.txt"])
+		self.shell.run("pwd", ["/Users/me/code"])
+		other = Pane()
+		self.assertIsNone(terminalMarks.promptEnd(f"{ZSH} ls", other.shapes))
+		self.assertEqual(other.commands([f"{ZSH} ls", "notes.txt", ZSH]), [])
+
+	def test_aPromptThatIsOnlyAPathIsNotLearned(self):
+		# Its shape would match the first word of almost any line.
+		shell = Zsh(prompt="/tmp")
+		shell.run("ls", ["a"])
+		shell.run("ls", ["b"])
+		self.assertEqual(shell.pane.learned, [])
+		self.assertIsNone(terminalMarks.promptEnd("Build completed successfully", shell.pane.shapes))
+
+
+class TestReviewOfPhases3And4(unittest.TestCase):
+	"""What a review through 206d809 found, each reproduced with stubs."""
+
+	def test_theLatestOutputEndsAtTheFirstPromptThoughTheNextCommandHasNoMark(self):
+		shell = Shell()
+		shell.run("echo 7", ["7"])
+		# A command whose Enter made no mark, as where its output was not found.
+		shell.type("echo 8")
+		shell.lines += ["8", PROMPT]
+		self.assertEqual(span(shell.pane, shell.lines), ["7"])
+
+	def test_outputThatPrintsAPromptIsKept(self):
+		shell = Shell()
+		shell.run('echo "PS C:\code>"', [PROMPT])
+		self.assertEqual(span(shell.pane, shell.lines), [PROMPT])
+
+	def test_aFirstLineStillBeingWrittenIsFoundOnceItHasGrown(self):
+		shell = Shell()
+		shell.run("build", ["starting"], prompt=False)
+		self.assertIs(shell.pane.latest(shell.lines)[0], Outcome.MARKED)
+		shell.lines[-1] = "starting ... finished"
+		shell.lines.append(PROMPT)
+		outcome, placed = shell.pane.latest(shell.lines)
+		self.assertIs(outcome, Outcome.MARKED)
+		self.assertEqual(shell.lines[placed.outputAt], "starting ... finished")
+
+	def menu(self, typed):
+		"""A slash command menu drawn above the input line, with `typed` on it when Enter was pressed."""
+		chat = Chat()
+		chat.pane.keepCopy([*chat.lines, "-----", f"$ {typed}".rstrip(), "? for shortcuts"], len(chat.lines) + 1)
+		chat.pane.enterPressed()
+		chat.lines += ["1. /help", "2. /clear"]
+		chat.footer = ["-----", f"$ {typed}".rstrip(), "? for shortcuts"]
+		self.assertIs(chat.pane.settle(chat.screen()), Outcome.MARKED)
+		return chat
+
+	def test_aMenuDrawnAboveTheInputLineIsNotATurn(self):
+		chat = self.menu("")
+		self.assertIs(chat.pane.marks[-1].kind, MarkKind.INPUT)
+		self.assertEqual(chat.pane.commands(chat.screen()), [])
+
+	def test_aMenuMatchingPartOfWhatWasTypedIsNotATurn(self):
+		chat = self.menu("/he")
+		self.assertIs(chat.pane.marks[-1].kind, MarkKind.INPUT)
 
 
 if __name__ == "__main__":

@@ -42,10 +42,6 @@ FOLLOWING_LINES = 1
 FOOTER_LINES = 20
 """How many of the lines after its output a mark keeps, from the first."""
 
-FOOTER_SLACK = 3
-"""How many more lines than its footer had are searched from the end for it, for a status line that
-has grown."""
-
 ENTER_KEYS = frozenset({"enter", "numpadenter"})
 SUBMITTING_SCRIPTS = frozenset({"script_flush_queuedChars"})
 """The commands an Enter in a terminal may have and still be a submission: NVDA's own, which sends
@@ -66,7 +62,7 @@ after any number of the prefixes an environment or a remote session puts in fron
 virtual environment's `(base) `, and PowerShell remoting's `[server]: `."""
 
 LEARNED_PROMPTS = 20
-"""The most prompt shapes learned in a session, the oldest dropped first."""
+"""The most prompt shapes a pane learns, the oldest dropped first."""
 
 CONFIRMATIONS = 2
 """How many Enters a prompt must be seen at before its shape is learned."""
@@ -80,7 +76,8 @@ such as a git branch or an environment."""
 
 _PROMPT_ENDINGS = ">$#%:❯»"
 
-_learned: list[re.Pattern] = []
+_ANY_PATH = r"(?:~|/|[A-Za-z]:\\)\S*?"
+"""What a path in a learned prompt may be: one, not any text, so the shape stays distinctive."""
 
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
@@ -147,19 +144,9 @@ class Mark:
 	and status line. See `outputSpan`."""
 	inputAt: int = 0
 	"""The index in `footer` of the line the caret was on: the prompt, or the input line."""
-
-	@property
-	def isCommand(self) -> bool:
-		"""Whether this mark is a command's: made at a prompt, or at a line whose prompt shape was
-		learned after the mark was made."""
-		if self.kind is MarkKind.COMMAND:
-			return True
-		return (
-			self.kind is MarkKind.INPUT
-			and self.promptOffset < 0
-			and bool(self.context)
-			and isCommandLine(self.context[-1])
-		)
+	length: int = 0
+	"""How many lines the output had when the mark was made. Its end is looked for after them, so a
+	line of its own that looks like its footer, such as a printed prompt, does not end it."""
 
 	@property
 	def isFromPrompt(self) -> bool:
@@ -275,61 +262,55 @@ def withoutTrailingBlanks(lines) -> list[str]:
 	return lines
 
 
-def promptEnd(line: str) -> int | None:
-	""":return: where a line's prompt ends, or None where it does not start with a prompt shape."""
-	for shape in (*PROMPT_SHAPES, *_learned):
+def promptEnd(line: str, shapes=PROMPT_SHAPES) -> int | None:
+	""":return: where a line's prompt ends, or None where it does not start with a prompt shape.
+
+	:param shapes: the shapes to try: a pane's, from `Pane.shapes`, or the built-in ones.
+	"""
+	for shape in shapes:
 		match = shape.match(line)
 		if match is not None:
 			return match.end()
 	return None
 
 
-def isCommandLine(line: str) -> bool:
+def isCommandLine(line: str, shapes=PROMPT_SHAPES) -> bool:
 	""":return: whether a line is a prompt with a command typed after it."""
-	end = promptEnd(line)
+	end = promptEnd(line, shapes)
 	return end is not None and bool(line[end:].strip())
 
 
 def shapeOf(prompt: str) -> re.Pattern | None:
-	"""A prompt's shape: its text, with each path and each part in brackets standing for any.
+	"""A prompt's shape: its text, with each path standing for any path and each part in brackets
+	for any text in the same brackets.
 
 	:param prompt: a line taken to be a prompt with nothing typed after it.
-	:return: the shape, matching the prompt at the start of a line; or None where the line is empty
-		or too long to be a prompt.
+	:return: the shape, matching the prompt at the start of a line; or None where the line is empty,
+		too long to be a prompt, or has no text of its own outside its paths and brackets, which would
+		match the start of almost any line.
 	"""
 	prompt = prompt.rstrip()
 	if not prompt.strip() or len(prompt) > MAX_PROMPT:
 		return None
 	pieces = []
+	fixed = []
 	position = 0
 	for match in _VARYING.finditer(prompt):
+		fixed.append(prompt[position : match.start()])
 		pieces.append(re.escape(prompt[position : match.start()]))
 		if match.group("path") is not None:
 			path = match.group().rstrip(_PROMPT_ENDINGS)
-			pieces.append(".*?")
+			pieces.append(_ANY_PATH)
 			position = match.start() + len(path)
 		else:
-			pieces.append(re.escape(match.group()[0]) + ".*?" + re.escape(match.group()[-1]))
+			bracket = match.group()
+			pieces.append(re.escape(bracket[0]) + f"[^{re.escape(bracket[-1])}]*" + re.escape(bracket[-1]))
 			position = match.end()
+	fixed.append(prompt[position:])
 	pieces.append(re.escape(prompt[position:]))
+	if not "".join(fixed).strip():
+		return None
 	return re.compile("".join(pieces) + r"(?=\s|$)")
-
-
-def learnPrompt(shape: re.Pattern) -> bool:
-	"""Count a prompt shape from now on, for the rest of the session.
-
-	:return: whether it was new.
-	"""
-	if any(known.pattern == shape.pattern for known in _learned):
-		return False
-	_learned.append(shape)
-	del _learned[:-LEARNED_PROMPTS]
-	return True
-
-
-def forgetLearnedPrompts() -> None:
-	"""Forget every prompt shape learned, as the add-on stops."""
-	_learned.clear()
 
 
 def isSubmission(gesture) -> bool:
@@ -418,7 +399,7 @@ def locate(before, anchor: int, lines, probe: int = 3) -> int | None:
 	return None
 
 
-def promptCommands(lines, before: int | None = None) -> list[Placed]:
+def promptCommands(lines, before: int | None = None, shapes=PROMPT_SHAPES) -> list[Placed]:
 	"""The commands that can be seen by their prompt alone, such as those run before the add-on was
 	watching. See decision 8.
 
@@ -428,10 +409,11 @@ def promptCommands(lines, before: int | None = None) -> list[Placed]:
 
 	:param lines: all the terminal's lines.
 	:param before: only lines above this one; all where None.
+	:param shapes: the prompt shapes, from `Pane.shapes`.
 	:return: each as a mark with sequence 0, its output on the next line, oldest first.
 	"""
 	stop = len(lines) if before is None else before
-	prompts = [index for index, line in enumerate(lines) if promptEnd(line) is not None]
+	prompts = [index for index, line in enumerate(lines) if promptEnd(line, shapes) is not None]
 	size = len(withoutTrailingBlanks(lines))
 	found = []
 	for index, following in zip(prompts, [*prompts[1:], None]):
@@ -440,12 +422,13 @@ def promptCommands(lines, before: int | None = None) -> list[Placed]:
 		if following is None and before is None:
 			break
 		line = lines[index]
-		end = promptEnd(line)
+		end = promptEnd(line, shapes)
 		if end is None or not line[end:].strip():
 			continue
-		hasOutput = any(lines[index + 1 : min(following, stop) if following is not None else stop])
+		outputEnd = min(following, stop) if following is not None else stop
+		hasOutput = any(lines[index + 1 : outputEnd])
 		footer = tuple(lines[following:size]) if following is not None else ()
-		mark = Mark(0, MarkKind.COMMAND, (), -1, hasOutput, footer=footer)
+		mark = Mark(0, MarkKind.COMMAND, (), -1, hasOutput, footer=footer, length=outputEnd - index - 1)
 		found.append(Placed(mark, index + 1, index))
 	return found
 
@@ -459,23 +442,34 @@ def firstLineWithText(lines, start: int, end: int | None = None) -> int:
 	return start
 
 
-def isEmptyPrompt(line: str) -> bool:
-	""":return: whether a line is a prompt with nothing typed after it."""
-	end = promptEnd(line)
-	return end is not None and not line[end:].strip()
+def submittedText(caretLine: str, inputLine: str | None) -> str:
+	""":return: what the reader had typed on an input line when they pressed Enter, judged from the
+	caret's line before the Enter and the input line once it was emptied; empty where it cannot be
+	told."""
+	if inputLine is None or not caretLine.startswith(inputLine):
+		return ""
+	return " ".join(caretLine[len(inputLine) :].split())
+
+
+def showsMessage(body, typed: str) -> bool:
+	""":return: whether output inserted above an input box shows the message the reader sent, which
+	makes it a turn in a conversation; a menu or a list drawn there does not. See decision 8."""
+	if not typed:
+		return False
+	return any(" ".join(line.split()).endswith(typed) for line in body)
 
 
 def findFooter(lines, footer, inputAt: int, start: int) -> int:
-	""":return: where a footer begins in the last lines, judged as `outputSpan` says; the end of the
-	lines where it is not there.
+	""":return: where a footer is first seen from `start`, judged as `outputSpan` says; the end of the
+	lines where it is not seen.
 
 	:param lines: all the terminal's lines, without the blank lines after the last with text.
 	:param footer: the footer's lines.
 	:param inputAt: the index in `footer` of the input line.
 	:param start: the first line it may begin at.
 	"""
-	above = footer[:inputAt]
-	for index in range(len(lines) - inputAt - 1, max(start, len(lines) - len(footer) - FOOTER_SLACK) - 1, -1):
+	above = tuple(footer[:inputAt])
+	for index in range(max(0, start), len(lines) - inputAt):
 		if tuple(lines[index : index + inputAt]) == above and lines[index + inputAt].startswith(
 			footer[inputAt],
 		):
@@ -483,35 +477,38 @@ def findFooter(lines, footer, inputAt: int, start: int) -> int:
 	return len(lines)
 
 
-def outputSpan(lines, placed: Placed, everything: list[Placed]) -> tuple[int, int]:
+def outputSpan(lines, placed: Placed, everything: list[Placed], shapes=PROMPT_SHAPES) -> tuple[int, int]:
 	"""Where a command's output is in the terminal's lines now.
 
-	It starts at its first line with text and ends at the next command or mark. The last one ends
-	where its footer is seen again near the end: its lines down to the input line as they were, and
-	the input line as it was or with typing after it. The lines below the input line, such as a
-	status line, may have changed. A footer not seen again has been replaced, as by a question a
-	program asks in place of its input box, and the output runs to the end. With no footer, a prompt being typed on at the end is left out. Blank lines and empty
-	prompts at the end are left out too.
+	It starts at its first line with text. It ends at the next command or mark, or else where its
+	footer is first seen after the lines the output had when it was marked: the footer's lines down
+	to the input line as they were, and the input line as it was or with typing after it. The lines
+	below the input line, such as a status line, may have changed. A footer not seen has been
+	replaced, as by a question a program asks in place of its input box, and the output runs to the
+	end. With no footer, a prompt line at the end, past those lines, is left out. Blank lines at the
+	end are left out too; nothing else is, so a line of output that looks like a prompt is kept.
 
 	:param lines: all the terminal's lines.
 	:param placed: the command or mark, from `everything`.
 	:param everything: every command and mark, from `Pane.everything`.
+	:param shapes: the prompt shapes, from `Pane.shapes`.
 	:return: the index of its first line and of the line after its last; equal where it has none.
 	"""
 	lines = withoutTrailingBlanks(lines)
+	recorded = min(len(lines), placed.outputAt + placed.mark.length)
 	later = next((item.promptAt for item in everything if item.promptAt > placed.promptAt), None)
 	footer = placed.mark.footer
 	if later is not None:
 		end = later
 	elif footer:
-		end = findFooter(lines, footer, placed.mark.inputAt, placed.outputAt)
+		end = findFooter(lines, footer, placed.mark.inputAt, recorded)
 	else:
 		end = len(lines)
-		if end > placed.outputAt and promptEnd(lines[end - 1]) is not None:
+		if end - 1 >= max(recorded, placed.outputAt) and promptEnd(lines[end - 1], shapes) is not None:
 			end -= 1
 	end = min(end, len(lines))
 	start = firstLineWithText(lines, placed.outputAt, end)
-	while end > start and (not lines[end - 1] or isEmptyPrompt(lines[end - 1])):
+	while end > start and not lines[end - 1]:
 		end -= 1
 	return start, max(start, end)
 
@@ -529,6 +526,25 @@ class Pane:
 		self._sequence = 0
 		self._submissions = 0
 		self._promptsSeen: Counter = Counter()
+		self.learned: list[re.Pattern] = []
+		"""The prompt shapes learned in this pane, from the Enters pressed at them."""
+
+	@property
+	def shapes(self) -> tuple[re.Pattern, ...]:
+		""":return: the prompt shapes this pane counts: the built-in ones and those it learned."""
+		return (*PROMPT_SHAPES, *self.learned)
+
+	def isCommand(self, mark: Mark) -> bool:
+		""":return: whether a mark is a command's: made at a prompt, or at a line whose prompt shape was
+		learned after the mark was made, its context's last line being the line Enter was pressed on."""
+		if mark.kind is MarkKind.COMMAND:
+			return True
+		return (
+			mark.kind is MarkKind.INPUT
+			and mark.promptOffset < 0
+			and bool(mark.context)
+			and isCommandLine(mark.context[-1], self.shapes)
+		)
 
 	def keepCopy(self, lines, anchor: int) -> None:
 		"""Keep the lines around the caret, for the next Enter to be compared with.
@@ -595,47 +611,57 @@ class Pane:
 		outputAt = offset + start
 		if change is Change.WRITTEN_AFTER:
 			enterLine = lines[outputAt - 1]
-			end = promptEnd(enterLine)
+			end = promptEnd(enterLine, self.shapes)
 			if end is not None and not enterLine[end:].strip():
 				# An Enter at an empty prompt, which leaves the latest output where it was.
 				self.pending = None
 				self.outcome = self._outcomeBefore
 				return self.outcome
 			body = lines[outputAt:]
-			if body and promptEnd(body[-1]) is not None:
+			if body and (
+				promptEnd(body[-1], self.shapes) is not None
+				or (end is None and self._considerPrompt(enterLine, body[-1]))
+			):
 				body = body[:-1]
 			kind = MarkKind.COMMAND if end is not None else MarkKind.INPUT
 			mark = self._makeMark(lines, outputAt, kind, -1, body, lines[outputAt + len(body) :], 0)
-			if end is None:
-				self._considerPrompt(enterLine, lines)
 		else:
 			inserted = len(lines) - offset - len(before)
 			footer = lines[outputAt + inserted :]
-			# On the turn's first line with text, so its heading and the line moved to say something.
+			inputAt = anchor - start
+			# On the first line with text, so its heading and the line moved to say something.
 			first = firstLineWithText(lines, outputAt, outputAt + inserted)
 			body = lines[first : outputAt + inserted]
 			outputAt = first
-			mark = self._makeMark(lines, outputAt, MarkKind.TURN, 0, body, footer, anchor - start)
+			typed = submittedText(before[anchor], footer[inputAt] if inputAt < len(footer) else None)
+			kind = MarkKind.TURN if showsMessage(body, typed) else MarkKind.INPUT
+			mark = self._makeMark(lines, outputAt, kind, 0, body, footer, inputAt)
 		if mark is None:
 			return self._finish(Outcome.NOT_FOUND)
 		self.marks.append(mark)
 		del self.marks[:-MAX_MARKS]
 		return self._finish(Outcome.MARKED)
 
-	def _considerPrompt(self, enterLine: str, lines) -> None:
+	def _considerPrompt(self, enterLine: str, last: str) -> bool:
 		"""Learn the reader's prompt where no shape matched the line Enter was pressed on.
 
-		The last line with text once the output has settled is likely the fresh prompt. Its shape is
-		learned once it has also matched the start of the lines `CONFIRMATIONS` Enters were pressed
-		on, so a line of output, or a command typed before the output settled, is not taken for one.
+		The last line once the output has settled is likely the fresh prompt. It is taken for one
+		where its shape matches the start of the line Enter was pressed on, and its shape is learned
+		once that has held at `CONFIRMATIONS` Enters, so a line of output, or a command typed before
+		the output settled, is not learned.
+
+		:return: whether the last line is taken for the fresh prompt.
 		"""
-		last = next((line for line in reversed(lines) if line), "")
 		shape = shapeOf(last)
 		if shape is None or shape.match(enterLine) is None:
-			return
+			return False
 		self._promptsSeen[shape.pattern] += 1
-		if self._promptsSeen[shape.pattern] >= CONFIRMATIONS:
-			learnPrompt(shape)
+		if self._promptsSeen[shape.pattern] >= CONFIRMATIONS and all(
+			known.pattern != shape.pattern for known in self.learned
+		):
+			self.learned.append(shape)
+			del self.learned[:-LEARNED_PROMPTS]
+		return True
 
 	def _finish(self, outcome: Outcome) -> Outcome:
 		self.pending = None
@@ -666,7 +692,17 @@ class Pane:
 		self._sequence += 1
 		footer = tuple(footer[:FOOTER_LINES])
 		inputAt = min(max(0, inputAt), max(0, len(footer) - 1))
-		return Mark(self._sequence, kind, context, promptOffset, hasOutput, following, footer, inputAt)
+		return Mark(
+			self._sequence,
+			kind,
+			context,
+			promptOffset,
+			hasOutput,
+			following,
+			footer,
+			inputAt,
+			len(body),
+		)
 
 	def placeAll(self, lines) -> list[Placed]:
 		"""Find every mark in the terminal's lines now. See decision 7.
@@ -716,7 +752,11 @@ class Pane:
 			outputAt = start + size
 			if start < 0 or tuple(lines[start:outputAt]) != mark.context:
 				continue
-			if tuple(lines[outputAt : outputAt + len(mark.following)]) != mark.following:
+			now = lines[outputAt : outputAt + len(mark.following)]
+			# A line still being written when the mark was made has grown since.
+			if len(now) != len(mark.following) or not all(
+				line.startswith(old) for old, line in zip(mark.following, now)
+			):
 				continue
 			found.append(outputAt)
 		return found
@@ -731,7 +771,7 @@ class Pane:
 		"""
 		placed = self.placeAll(lines)
 		limit = placed[0].promptAt if placed else None
-		placed.extend(promptCommands(lines, before=limit) if placed else promptCommands(lines))
+		placed.extend(promptCommands(lines, before=limit, shapes=self.shapes))
 		placed.sort(key=lambda item: item.promptAt)
 		return placed
 
@@ -746,7 +786,7 @@ class Pane:
 		if self.outcome in (Outcome.WAITING, Outcome.NOT_FOUND):
 			return self.outcome, None
 		if not self.marks:
-			found = promptCommands(lines)
+			found = promptCommands(lines, shapes=self.shapes)
 			return (Outcome.MARKED, found[-1]) if found else (Outcome.NONE, None)
 		newest = self.marks[-1]
 		for placed in reversed(self.placeAll(lines)):
@@ -767,7 +807,7 @@ class Pane:
 		return [
 			placed
 			for placed in self.everything(lines)
-			if placed.mark.kind is MarkKind.TURN or placed.mark.isCommand
+			if placed.mark.kind is MarkKind.TURN or self.isCommand(placed.mark)
 		]
 
 	def commandBefore(self, lines, index: int) -> Placed | None:

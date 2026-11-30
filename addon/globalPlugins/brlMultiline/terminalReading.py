@@ -45,8 +45,8 @@ JUMP_ITEM_TYPE = "terminalMark"
 """What a jump to a mark is noted as for the band; see `flowQuickNav.GROUNDING_TYPES`."""
 
 _panes: OrderedDict = OrderedDict()
-_paneWindows: dict = {}
-"""The window each pane in `_panes` was last seen in, by its key."""
+_paneObjects: dict = {}
+"""The object each pane in `_panes` was last seen as, by its key."""
 _timers: dict = {}
 
 
@@ -127,19 +127,40 @@ def paneOf(obj) -> terminalMarks.Pane:
 	if pane is None:
 		pane = adoptPane(obj, key) or terminalMarks.Pane()
 	_panes[key] = pane
-	_paneWindows[key] = getattr(obj, "windowHandle", None)
+	_paneObjects[key] = obj
 	while len(_panes) > MAX_PANES:
 		dropped, _pane = _panes.popitem(last=False)
-		_paneWindows.pop(dropped, None)
+		_forgetPane(dropped)
 	return pane
 
 
-def adoptPane(obj, key) -> terminalMarks.Pane | None:
-	"""A known pane in the same window that this one is, judged by its text, where the terminal has
-	given it a new runtime id; it is moved to the new key.
+def _forgetPane(key) -> None:
+	"""Drop what is kept for a pane besides its marks: its object and its timers."""
+	_paneObjects.pop(key, None)
+	for timerKey in [timerKey for timerKey in _timers if timerKey[1] == key]:
+		_timers.pop(timerKey).Stop()
 
-	It is the same pane where its newest mark is found in this pane's text, so a pane is carried on
-	only on what it shows. See docs/design/terminal-plan.md, "How phase 3 is built".
+
+def isGone(obj) -> bool:
+	""":return: whether a terminal's UIA element no longer answers, as when the terminal has replaced
+	it; False where it answers, or where it has none to ask."""
+	element = getattr(obj, "UIAElement", None)
+	if element is None:
+		return False
+	try:
+		element.CurrentProcessId
+	except Exception:
+		return True
+	return False
+
+
+def adoptPane(obj, key) -> terminalMarks.Pane | None:
+	"""A known pane in the same window that this one is, where the terminal has replaced its element
+	and given it a new runtime id; it is moved to the new key.
+
+	It is that pane only where its old element no longer answers, so two panes alive at once are
+	never taken for one, and where its newest mark is found in this pane's text. See
+	docs/design/terminal-plan.md, "How phase 3 is built".
 
 	:return: the pane, or None where there is none.
 	"""
@@ -147,7 +168,10 @@ def adoptPane(obj, key) -> terminalMarks.Pane | None:
 	candidates = [
 		other
 		for other, pane in reversed(_panes.items())
-		if other != key and pane.marks and _paneWindows.get(other) == window
+		if other != key
+		and pane.marks
+		and getattr(_paneObjects.get(other), "windowHandle", None) == window
+		and isGone(_paneObjects.get(other))
 	]
 	if not candidates:
 		return None
@@ -160,7 +184,7 @@ def adoptPane(obj, key) -> terminalMarks.Pane | None:
 		pane = _panes[other]
 		if pane.isNewestFound(lines):
 			del _panes[other]
-			_paneWindows.pop(other, None)
+			_forgetPane(other)
 			log.debug(f"BrlMultiline: a terminal pane known as {other} is now {key}")
 			return pane
 	return None
@@ -201,14 +225,23 @@ def stop() -> None:
 			log.debugWarning("BrlMultiline: could not stop a terminal timer", exc_info=True)
 	_timers.clear()
 	_panes.clear()
-	terminalMarks.forgetLearnedPrompts()
-	_paneWindows.clear()
+	_paneObjects.clear()
 
 
 def _restart(name: str, obj, milliseconds: int, function, *args) -> None:
 	"""Start one of a pane's timers again, so each pane's copy and Enter are timed apart."""
 	_cancel(name, obj)
-	_timers[(name, paneKey(obj))] = wx.CallLater(milliseconds, function, obj, *args)
+	key = (name, paneKey(obj))
+	cell: list = []
+	cell.append(wx.CallLater(milliseconds, _fire, key, cell, function, obj, *args))
+	_timers[key] = cell[0]
+
+
+def _fire(key, cell: list, function, obj, *args) -> None:
+	"""Run a pane's timer, forgetting it first unless a newer one has taken its place."""
+	if _timers.get(key) is cell[0]:
+		del _timers[key]
+	function(obj, *args)
 
 
 def _cancel(name: str, obj) -> None:
@@ -455,12 +488,9 @@ def _jumpToOutput(
 	placed: terminalMarks.Placed,
 	everything: list[terminalMarks.Placed],
 ) -> str:
-	"""Go to the first line with text of a command's output, or say it has none.
-
-	A mark made before its prompt's shape was learned counted the fresh prompt as output, so the
-	output is judged from its lines now, not from the mark alone.
-	"""
-	start, end = terminalMarks.outputSpan(lines, placed, everything)
+	"""Go to the first line with text of a command's output, or say it has none, judged from its lines
+	now as `terminalMarks.outputSpan` finds them."""
+	start, end = terminalMarks.outputSpan(lines, placed, everything, paneOf(obj).shapes)
 	if not placed.mark.hasOutput or start == end:
 		return _sayNoOutput()
 	return jumpTo(obj, raw, lines, start)
@@ -498,7 +528,7 @@ def openLatestOutput(obj) -> str:
 	outcome, placed = pane.latest(lines)
 	if placed is None:
 		return _sayOutcome(outcome)
-	start, end = terminalMarks.outputSpan(lines, placed, pane.everything(lines))
+	start, end = terminalMarks.outputSpan(lines, placed, pane.everything(lines), pane.shapes)
 	if not placed.mark.hasOutput or start == end:
 		return _sayNoOutput()
 	heading = lines[placed.promptAt] if 0 <= placed.promptAt < placed.outputAt else None
@@ -532,9 +562,10 @@ def goToThisOutput(obj) -> str:
 	"""From a command's line, go to where its output starts."""
 	raw, lines = readSettled(obj)
 	index = reviewLine(obj)
-	everything = paneOf(obj).everything(lines)
+	pane = paneOf(obj)
+	everything = pane.everything(lines)
 	placed = next(
-		(placed for placed in everything if placed.mark.isCommand and placed.promptAt == index),
+		(placed for placed in everything if pane.isCommand(placed.mark) and placed.promptAt == index),
 		None,
 	)
 	if placed is None:

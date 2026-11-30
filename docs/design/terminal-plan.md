@@ -16,8 +16,8 @@ going to them, built and confirmed in Windows Terminal with the Monarch, then re
 review; "How phase 2 is built" says where it settled what the decisions left open, what the
 hardware runs found, and what the review changed, and the revision is not yet tried on hardware.
 Phase 3, headings in the copy and the latest output alone, built and not yet tried on hardware;
-"How phase 3 is built" has the details. Phase 4, learning the reader's prompt, built and not yet
-tried on hardware; "How phase 4 is built". "Review of the first draft" says what the review of the
+"How phase 3 is built" has the details. Phase 4, learning the reader's prompt, built and confirmed with
+Python's prompt, then revised for a review; "How phase 4 is built". "Review of the first draft" says what the review of the
 plan changed.
 
 ## The problem
@@ -191,11 +191,14 @@ AI explanations, tables found by spacing) is left alone.
    1. **A command mark** is made where the line the Enter was pressed on starts with a prompt
       shape. Command marks and turn marks are moved between by previous and next command, and
       become headings in the frozen copy.
-   2. **A turn mark** is made where decision 5 finds output inserted above the caret's region: a
-      program with an input box showing the reader's input again, as a chat program does. It is
-      placed on the turn's first line with text, the reader's message, so the heading and the line
-      moved to say something. It is told by the layout, not by any one program's text, so any chat
-      program laid out that way makes them (open question 7).
+   2. **A turn mark** is made where decision 5 finds output inserted above the caret's region and
+      that output shows the message the reader sent: what was on the input line when Enter was
+      pressed, after the part the emptied input line still shows, ends one of the lines inserted. A
+      chat program does this; a menu or a list drawn above the input box does not, and makes an
+      input mark. It is placed on the inserted lines' first line with text, the reader's message,
+      so the heading and the line moved to say something. It is told by the layout and the
+      message, not by any one program's text, so any chat program laid out that way makes them
+      (open question 7).
    3. **An input mark** is made for any other Enter that decision 5 finds wrote output, such as
       answering `npm init`'s next question or choosing from a menu that prints its result. It is
       used only by "go to the start of the latest output", so the reader can still find what a
@@ -512,16 +515,18 @@ The pass is the right destination or an honest "not found", never another comman
    that line is the output's first. It says "Still waiting for output", "Output not found", "No
    commands yet" or "No output" where NVDA+Alt+O would, and opens nothing.
 3. **Where output ends.** A command's output ends at the next command or mark. The newest has none
-   after it, so a mark keeps the lines that followed its output when it was made, its footer: a
-   shell's fresh prompt, or a program's input box and status line, and which of them the caret was
-   on. The output ends where that footer is seen again near the end, its lines down to the caret's
-   as they were and the caret's line with or without typing after it; the lines below, such as a
-   status line, may have changed. Where it is not seen, the program has put something else there,
-   such as a question, and the output runs to the end, question and all. Where nothing followed,
-   as for a command still printing when it was judged, a prompt line at the end is left out
-   instead. Blank lines and empty prompts at the end are left out too. A command found by its
-   prompt ends at the prompt after it. NVDA+Alt+O and NVDA+Alt+Shift+O use the same span for where
-   output starts.
+   after it, so a mark keeps how many lines its output had when it was made, and the lines that
+   followed, its footer: a shell's fresh prompt, or a program's input box and status line, and
+   which of them the caret was on. The output ends where that footer is first seen after those
+   lines, its lines down to the caret's as they were and the caret's line with or without typing
+   after it; the lines below, such as a status line, may have changed. Looking only after the
+   output's own lines keeps a line of output that looks like a prompt; looking from the top takes
+   the first boundary, so a later command whose Enter made no mark is not swept in. Where the footer
+   is not seen, the program has put something else there, such as a question, and the output runs
+   to the end, question and all. Where nothing followed, as for a command still printing when it
+   was judged, a prompt line at the end past the output's own lines is left out instead. Only blank
+   lines are trimmed besides. A command found by its prompt ends at the prompt after it.
+   NVDA+Alt+O and NVDA+Alt+Shift+O use the same span for where output starts.
 
    The first hardware run kept only how many lines the footer had, and cut that many from the end.
    A Claude Code permission request, asked in place of the input line, lost its last choice and the
@@ -529,10 +534,12 @@ The pass is the right destination or an honest "not found", never another comman
 4. **A pane is known by its text where its id changes.** Marks are kept by the pane's UIA runtime
    id (decision 7), which Windows Terminal may give anew when it rebuilds the pane's automation
    object. The window handle lasts as long as the window but is shared by its tabs and panes, and
-   the process by every window. So where a pane's id is new, the panes known in the same window are
-   tried, most recently used first, and the one whose newest mark is found in this pane's text is
-   carried on under the new id. That reads the text once, the first time the new id is seen. Two
-   panes showing the same lines would be taken for one. Each time a terminal gains focus, NVDA's
+   the process by every window. So where a pane's id is new, a pane known in the same window is
+   carried on under the new id only where its old element no longer answers UIA, which says the
+   terminal replaced it, and its newest mark is found in this pane's text. Matching text alone is
+   not enough: two live panes can show the same lines. That reads the text once, the first time the
+   new id is seen. A pane's timers end with it, when it is carried on or dropped from the 20 kept,
+   and each timer is forgotten once it has run. Each time a terminal gains focus, NVDA's
    log at debug level says the pane's id, whether it was known, how many marks it has and how many
    are found, and what the latest output command would say, never the text. Each terminal command
    logs the same, after what it did: the line it went to, the lines it opened, or what it said
@@ -557,18 +564,22 @@ shell the built-in shapes miss, such as zsh, fish, a starship prompt or a REPL, 
 
 1. **Where a prompt is learned from.** After an Enter whose output was written after its line
    (decision 5's first case) at a line no shape matches, the last line with text, once the output
-   has settled, is likely the fresh prompt. Its shape is that line with each path, and each part in
-   brackets such as a git branch or an environment, standing for any text, ending where the line
-   does or at a space. Only an Enter at a shell is learned from: a chat program's output is inserted
-   above its input box, so its input line is never taken for a prompt.
+   has settled, is likely the fresh prompt. Its shape is that line with each path standing for any
+   path (one starting with `~`, `/` or a drive, with no spaces), and each part in brackets such as a
+   git branch or an environment for any text in the same brackets, ending where the line does or at
+   a space. A line with no text of its own outside those, such as a prompt that is only a path, has
+   no shape: it would match the first word of almost any line. Where the shape matches the start of
+   the line Enter was pressed on, that last line is taken for the fresh prompt and left out of the
+   output, before the shape is learned. Only an Enter at a shell is learned from: a chat program's
+   output is inserted above its input box, so its input line is never taken for a prompt.
 2. **Seen twice.** The shape counts only where it also matches the start of the line Enter was
    pressed on, and is learned once that has held for two Enters in a pane. So a last line of output
    still arriving, a command typed before the output settled, or a question asked once, is not
    learned; a question asked again and again is, and its answers are then commands, as a REPL's
    are.
-3. **For the session.** A learned shape counts in every pane until NVDA restarts or the add-on is
-   reloaded, at most 20 of them, the oldest dropped first. It is held in memory only, like the
-   marks.
+3. **For the pane.** A learned shape counts in the pane it was learned in, as long as its marks
+   are kept, at most 20 of them, the oldest dropped first. A prompt learned in one pane therefore
+   never makes headings of another pane's output. It is held in memory only, like the marks.
 4. **What it changes, at once and backwards.** Learned shapes count wherever the built-in ones do:
    finding commands in the history above the oldest mark, as level 3 headings; telling an empty
    Enter from a command; and ending an output before the prompt after it. A mark made at the prompt
@@ -580,7 +591,27 @@ shell the built-in shapes miss, such as zsh, fish, a starship prompt or a REPL, 
 
 For the Monarch: in a shell whose prompt the built-in shapes miss, such as WSL with zsh or fish,
 run two commands, then NVDA+Alt+Page Up through them and through the history above, and
-NVDA+Alt+B to see the headings.
+NVDA+Alt+B to see the headings. Tried with Python's `>>>` in PowerShell: the prompt was learned,
+and previous and next command moved through it and the PowerShell prompts around it.
+
+### Review of phases 3 and 4
+
+A review through 206d809 found six things, each reproduced with stubs and now a test.
+
+1. A prompt that was only a path learned a shape that matched the first word of almost any line,
+   and learned shapes counted in every pane, so another pane's output became commands. Phase 4,
+   items 1 and 3.
+2. Two live panes in a window showing the same lines took each other's marks. Phase 3, item 4.
+3. The latest output alone took in a later command whose Enter made no mark, by finding the last
+   prompt rather than the first; and a command that printed a prompt was said to have no output,
+   since prompts at the end were trimmed. Phase 3, item 3.
+4. A first line of output still being written when its mark was made was not found once it had
+   grown. A mark's first output line now matches where the line now starts with it.
+5. A menu drawn above an input box became a turn. Decision 8, the turn mark.
+6. Timers outlived their panes. Phase 3, item 4.
+
+For the next Monarch run: split panes showing similar output, a Claude Code reply that pauses
+mid-line, and a shell with a custom prompt.
 
 ## Open questions
 
