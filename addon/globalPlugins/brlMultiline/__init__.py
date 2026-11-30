@@ -2754,10 +2754,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				)
 		room = appLayout.displayArea(area, bands, within, spread)
 		lines.append(f"Offered: {room.rows} rows, {room.columns} columns")
-		if getattr(appModule, appLayout.LAYOUT_METHOD, None) is None:
-			lines.append(f"Layout: the app module has no {appLayout.LAYOUT_METHOD} method")
+		provider = appLayout.layoutProvider(focus, appModule)
+		if provider is None:
+			lines.append(
+				f"Layout: neither the focus nor the app module has a {appLayout.LAYOUT_METHOD} method",
+			)
 			return lines
-		layout, problem = appLayout.askAppModule(appModule, focus, room)
+		if provider is focus:
+			lines.append("Layout: offered by the focus")
+		layout, problem = appLayout.askAppModule(provider, focus, room)
 		if problem is not None:
 			lines.append(f"Layout refused: {problem}")
 			return lines

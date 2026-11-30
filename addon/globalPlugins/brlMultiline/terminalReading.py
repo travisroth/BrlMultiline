@@ -25,7 +25,7 @@ from logHandler import log
 from NVDAObjects import NVDAObject
 from scriptHandler import getLastScriptRepeatCount, script
 
-from . import SCRIPT_CATEGORY, flowQuickNav, terminalCopy, terminalMarks
+from . import SCRIPT_CATEGORY, flowQuickNav, terminalCopy, terminalLayout, terminalMarks
 
 addonHandler.initTranslation()
 
@@ -226,6 +226,7 @@ def stop() -> None:
 	_timers.clear()
 	_panes.clear()
 	_paneObjects.clear()
+	terminalLayout.forget()
 
 
 def _restart(name: str, obj, milliseconds: int, function, *args) -> None:
@@ -432,7 +433,9 @@ def noteSubmission(obj) -> None:
 
 
 def noteOutput(obj) -> None:
-	"""Output arrived or the caret moved: judge the waiting Enter once things have stopped changing."""
+	"""Output arrived or the caret moved: judge the waiting Enter once things have stopped changing,
+	and note it for the input line where the reader's place is held."""
+	terminalLayout.noteOutput(obj, paneKey(obj))
 	if paneOf(obj).pending is not None:
 		_restart("settle", obj, OUTPUT_SETTLE_MS, settle)
 
@@ -652,6 +655,10 @@ class TerminalReading(NVDAObject):
 	)
 	def script_terminalThisOutput(self, gesture):
 		_run(goToThisOutput, self)
+
+	def brlMultilineLayout(self, focus, display):
+		"""The terminal's app layout: see `terminalLayout.layoutFor`."""
+		return terminalLayout.layoutFor(self, display)
 
 	def event_gainFocus(self):
 		super().event_gainFocus()

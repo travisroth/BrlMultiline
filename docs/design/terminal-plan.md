@@ -16,9 +16,10 @@ going to them, built and confirmed in Windows Terminal with the Monarch, then re
 review; "How phase 2 is built" says where it settled what the decisions left open, what the
 hardware runs found, and what the review changed, and the revision is not yet tried on hardware.
 Phase 3, headings in the copy and the latest output alone, built and not yet tried on hardware;
-"How phase 3 is built" has the details. Phase 4, learning the reader's prompt, built and confirmed with
-Python's prompt, then revised for a review; "How phase 4 is built". "Review of the first draft" says what the review of the
-plan changed.
+"How phase 3 is built" has the details. Phase 4, learning the reader's prompt, built and confirmed
+with Python's prompt, then revised for a review; "How phase 4 is built". Phase 5, the layout, built
+and not yet tried on hardware; "How phase 5 is built". "Review of the first draft" says what the
+review of the plan changed.
 
 ## The problem
 
@@ -613,6 +614,48 @@ A review through 206d809 found six things, each reproduced with stubs and now a 
 For the next Monarch run: split panes showing similar output, a Claude Code reply that pauses
 mid-line, and a shell with a custom prompt.
 
+## How phase 5 is built
+
+`terminalLayout.py` holds the layout and its input line; `TerminalReading.brlMultilineLayout`
+offers it.
+
+1. **Offered by the focus.** The layout host asked only the focus's app module, and Windows
+   Terminal, the console and PuTTY have different ones, none of them the add-on's. It now asks
+   the focus first, then its app module (`appLayout.layoutProvider`), so the overlay class offers
+   the layout in every terminal. The rest of the contract is unchanged: the reader allows app
+   layouts per display and per profile, off by default, and leaving the application, or moving
+   to a focus in it that offers nothing, such as the tab strip, takes the layout down. The debug
+   report says when the focus offered it.
+2. **The layout.** The band takes every row but the last, as the focus segment asking for the
+   flow, so it reads the terminal as the band does now: it follows the review cursor, and the
+   review hold keeps the reader's place in it. The last row is the input line. On a display with
+   fewer than three rows there is no layout: the band needs two.
+3. **The input line follows the caret.** A pinned object keeps the line it first showed, which
+   for a terminal is the wrong line as soon as output arrives. So the segment shows an
+   `InputLine`, which is the terminal for everything but its regions, and `ObjectMonitor` takes
+   an object's own regions where it has `brlMultilineRegions`, unpinned and never read as a flow.
+   Its region reads the caret's line at every refresh of the layout, the pin timer's.
+4. **Output below the reader.** While the review hold holds the reader's place, output arriving
+   in that pane is noted, and the input line puts dots 3, 6, 7 and 8, the bottom half of a cell,
+   in the row's last cell; where the line fills the row, after it and a blank. The note goes
+   when the hold ends, and with the add-on.
+5. **Typing keeps the hold.** Without the layout, typing ends the review hold, since the reader
+   wants to see what they type. With it, what they type is on its own row, and the point of the
+   split is to read output while typing, such as a path to type back in. So while the layout is
+   up and the focus is the terminal held, typing keeps the hold: a key with no command, NVDA's
+   editing keys (`caret_` scripts: Backspace, the arrows, Home and End), the keys a terminal
+   sends on at once (Tab, Control+C), and typing on a braille keyboard. Enter ends it, so the new
+   command's output is followed; so does any other command, as before, and typing in another
+   pane. The first version ended the hold on typing, as everywhere else.
+6. **Not done:** a full screen program (open question 4). The layout stays up, and the last row
+   shows the caret's line, which in vim is the line being edited, not an input line. Standing
+   down needs the alternate screen told apart from a terminal with little in it, which the text's
+   length alone does not do.
+
+For the Monarch: allow app layouts on it, then in Windows Terminal type a command and read the
+output in the band while the bottom row shows what is typed; review up, let a long command print,
+and feel for the mark at the end of the bottom row; and move to the tab strip and back.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already
@@ -627,7 +670,8 @@ mid-line, and a shell with a custom prompt.
    stays the same while a tab is open and differs between split panes.
 4. **What does the layout's bottom row show in a full screen program?** The caret's line in vim or
    less is not an input line. Probably the layout stands down while the terminal is in its
-   alternate screen, if that can be told from UIA.
+   alternate screen, if that can be told from UIA. Phase 5 leaves it up; see "How phase 5 is
+   built", item 6.
 5. **Should the hold work for speech alone?** The hold keeps the review cursor from being dragged
    to the caret only in a terminal the band is showing. A reader with no display reviewing output
    loses their place to "review cursor follows system caret" as before. That is a change to the

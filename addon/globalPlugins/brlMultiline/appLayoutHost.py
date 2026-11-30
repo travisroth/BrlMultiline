@@ -51,6 +51,7 @@ from .appLayout import (
 	askAppModule,
 	claimFor,
 	displayArea,
+	layoutProvider,
 	placeSegments,
 	resolveShown,
 	segmentKey,
@@ -248,13 +249,20 @@ class AppLayoutHost:
 			# never leave its arrangement on another application's display.
 			self._cancelPending()
 			self.takeDown("the focus left the application")
-		if appModule is None or not hasattr(appModule, "brlMultilineLayout"):
-			self._cancelPending()
+		provider = layoutProvider(focus, appModule)
+		if provider is None:
+			if self.shown is not None:
+				# A focus in the same application that offers nothing, such as a terminal's tab
+				# strip after the terminal: taken down once the focus settles there.
+				self._pending = (False, focus, appModule)
+				self._restartSettle()
+			else:
+				self._cancelPending()
 			return
 		area, bands, within, spread = plugin.appLayoutRoom()
 		layout = None
 		if area is not None:
-			layout, problem = askAppModule(appModule, focus, displayArea(area, bands, within, spread))
+			layout, problem = askAppModule(provider, focus, displayArea(area, bands, within, spread))
 			if problem is not None:
 				log.debugWarning(
 					f"BrlMultiline: the app layout of {_appName(appModule)} was refused: {problem}",
@@ -274,6 +282,9 @@ class AppLayoutHost:
 			self._cancelPending()
 			return
 		self._pending = (layout is not None, focus, appModule)
+		self._restartSettle()
+
+	def _restartSettle(self) -> None:
 		if self._timer is not None:
 			self._timer.Stop()
 		self._timer = wx.CallLater(int(SETTLE_SECONDS * 1000), self._settle)
@@ -311,7 +322,11 @@ class AppLayoutHost:
 		if area is None:
 			self.takeDown("there is no room left")
 			return False
-		layout, problem = askAppModule(appModule, focus, displayArea(area, bands, within, spread))
+		layout, problem = askAppModule(
+			layoutProvider(focus, appModule),
+			focus,
+			displayArea(area, bands, within, spread),
+		)
 		if layout is None:
 			self.takeDown(problem or "the focus has no layout here")
 			return False

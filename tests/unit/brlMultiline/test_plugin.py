@@ -3775,7 +3775,7 @@ class TestAppLayouts(PluginTestCase):
 
 	def test_noMethod(self):
 		lines = self.plugin.appLayoutReport(focusIn(object()))
-		self.assertTrue(any("has no brlMultilineLayout method" in line for line in lines), lines)
+		self.assertTrue(any("nor the app module has a brlMultilineLayout method" in line for line in lines), lines)
 
 	def test_noLayoutHere(self):
 		lines = self.plugin.appLayoutReport(focusIn(LayoutAppModule(answer=None)))
@@ -3958,6 +3958,43 @@ class TestShowingAppLayouts(PluginTestCase):
 	def test_anApplicationWithoutAMethodCostsNothing(self):
 		self.focus(appModule=object())
 		self.assertEqual(callLaterQueue.pending, [])
+
+	# Offered by the focus, as a terminal's overlay class does.
+
+	def focusOffering(self, appModule, layout):
+		obj = FakeNavigatorObject("Terminal", role="terminal")
+		obj.appModule = appModule
+		obj.brlMultilineLayout = lambda focus, area: layout
+		self.plugin.event_gainFocus(obj, lambda: None)
+		return obj
+
+	def test_aFocusOfferingALayoutIsShownThoughItsAppModuleOffersNone(self):
+		self.focusOffering(object(), chatLayout(self.messages, name="terminal"))
+		self.settle()
+		self.assertTrue(self.host.isUp)
+		self.assertEqual(self.host.name, "terminal")
+
+	def test_theFocusIsAskedBeforeItsAppModule(self):
+		self.focusOffering(self.chat, chatLayout(self.messages, name="terminal"))
+		self.settle()
+		self.assertEqual(self.host.name, "terminal")
+		self.assertEqual(self.chat.asked, 0)
+
+	def test_aFocusInTheSameApplicationOfferingNothingTakesItDown(self):
+		app = object()
+		self.focusOffering(app, chatLayout(self.messages, name="terminal"))
+		self.settle()
+		self.focus(appModule=app, name="Tab strip")
+		self.assertTrue(self.host.isUp)
+		self.settle()
+		self.assertFalse(self.host.isUp)
+
+	def test_theReportSaysTheFocusOfferedIt(self):
+		obj = FakeNavigatorObject("Terminal", role="terminal")
+		obj.appModule = object()
+		obj.brlMultilineLayout = lambda focus, area: chatLayout(self.messages, name="terminal")
+		lines = self.plugin.appLayoutReport(obj)
+		self.assertIn("Layout: offered by the focus", lines)
 
 	def test_aLayoutThatDoesNotFitIsNotShown(self):
 		self.chat.answer = chatLayout(self.messages, focusRows=MONARCH_ROWS)

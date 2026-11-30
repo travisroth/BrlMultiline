@@ -16,7 +16,9 @@ stops both while the reader is reading:
 2. While it holds, `patches` keeps a caret move in the held terminal from changing the tether or
    moving the review cursor. See `isHolding`.
 3. Any gesture that is not reading ends it, so typing, or any other command, gives NVDA its caret
-   back. `keepsTheHold` says which are reading. A change of tether to focus ends it too.
+   back. `keepsTheHold` says which are reading. A change of tether to focus ends it too. Where the
+   terminal's layout shows the input line apart from the band, typing keeps it, and Enter ends
+   it; see `keepsTheHoldWhileTyping`.
 
 The hold is a braille one: under a focus tether NVDA's own behaviour stands.
 
@@ -48,6 +50,15 @@ READING_BRAILLE = frozenset(
 """NVDA's braille commands that read the display. The rest of its braille commands are typing on a
 braille keyboard, settings, or `braille_toFocus`, which takes the reader back to the caret. A
 change of tether to focus ends the hold by itself."""
+
+TYPING_PREFIXES = ("caret_", "braille_dots", "braille_eraseLastCell", "braille_translate", "braille_toggle")
+"""What a typing command's script is named, without `script_`: NVDA's editing keys in a terminal,
+and typing on a braille keyboard with its modifier toggles. Reading commands are tested first, so
+`braille_toggleTether` is reading."""
+
+TYPING_SCRIPTS = frozenset({"flush_queuedChars"})
+"""NVDA's command for the keys a terminal sends on at once, such as Tab and Control+C. Enter has it
+too, and is a submission, which ends the hold."""
 
 _held = None
 """The terminal whose review position is held, or None."""
@@ -156,6 +167,46 @@ def keepsTheHold(gesture) -> bool:
 	return bool(name) and (name in READING_BRAILLE or name.startswith(READING_PREFIXES))
 
 
+def keepsTheHoldWhileTyping(gesture) -> bool:
+	"""Whether a gesture is typing a command where the hold stays on for it: the terminal's layout is
+	up, showing the input line in a row of its own, and the focus is the terminal held. The reader
+	can then read output in the band while typing, such as a path to type back in. Enter ends the
+	hold, so the new command's output is followed. See docs/design/terminal-plan.md, "How phase 5
+	is built".
+
+	:param gesture: the gesture NVDA is about to execute.
+	"""
+	if terminalMarks.isSubmission(gesture) or not _isTypingApart():
+		return False
+	try:
+		script = gesture.script
+	except Exception:
+		log.debugWarning("BrlMultiline: could not find a gesture's command", exc_info=True)
+		return False
+	name = getattr(script, "__name__", "") if script is not None else ""
+	name = name.removeprefix("script_")
+	if not name:
+		# A key with no command types itself.
+		return hasattr(gesture, "mainKeyName")
+	return name in TYPING_SCRIPTS or name.startswith(TYPING_PREFIXES)
+
+
+def _isTypingApart() -> bool:
+	""":return: whether the terminal's layout is up and the focus is the terminal held; False where
+	that cannot be told, so the hold ends as it does without the layout."""
+	try:
+		from . import getPlugin, terminalLayout
+
+		plugin = getPlugin()
+		host = getattr(plugin, "appLayouts", None) if plugin is not None else None
+		if host is None or not host.isUp or host.name != terminalLayout.LAYOUT_NAME:
+			return False
+		return isHolding(api.getFocusObject())
+	except Exception:
+		log.debugWarning("BrlMultiline: could not tell whether the terminal's layout is up", exc_info=True)
+		return False
+
+
 def decideExecuteGesture(gesture) -> bool:
 	"""NVDA's `decide_executeGesture` handler: end the hold on any gesture that is not reading, and
 	tell the terminal marks about an Enter that submits.
@@ -173,7 +224,7 @@ def decideExecuteGesture(gesture) -> bool:
 		log.debugWarning("BrlMultiline: could not check a gesture for an Enter", exc_info=True)
 	if _held is not None:
 		try:
-			if not keepsTheHold(gesture):
+			if not keepsTheHold(gesture) and not keepsTheHoldWhileTyping(gesture):
 				end()
 		except Exception:
 			log.debugWarning("BrlMultiline: could not check a gesture against the review hold", exc_info=True)

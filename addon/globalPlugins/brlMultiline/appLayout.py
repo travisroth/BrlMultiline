@@ -46,8 +46,8 @@ from .layout import SegmentRect
 from .panels import PRIORITY_APP_LAYOUT, BraillePanel, SegmentSpec
 
 LAYOUT_METHOD = "brlMultilineLayout"
-"""The name of the app module method that offers a layout. Read with `getattr`, never called
-on anything that is not an app module."""
+"""The name of the method that offers a layout, on an app module or on the focus. Read with
+`getattr`; see L{layoutProvider}."""
 
 FOCUS = "focus"
 """The `show` value of the segment that follows the focus."""
@@ -682,12 +682,24 @@ class AppLayoutPanel(BraillePanel):
 		return specs
 
 
+def layoutProvider(focus: Any, appModule: Any) -> Any:
+	""":return: what to ask for a layout: the focus where it has the method, as an overlay class for
+	one kind of object may, such as a terminal's; else its app module where that has it; else None.
+
+	The focus comes first because it is the more particular of the two.
+	"""
+	for candidate in (focus, appModule):
+		if candidate is not None and getattr(candidate, LAYOUT_METHOD, None) is not None:
+			return candidate
+	return None
+
+
 def askAppModule(appModule: Any, focus: Any, area: DisplayArea) -> tuple[AppLayout | None, str | None]:
-	"""Ask an app module for its layout here, and read the answer.
+	"""Ask an app module, or the focus that offers one, for its layout here, and read the answer.
 
 	Never raises, so a mistake in another add-on's code costs only the layout.
 
-	:param appModule: the focus's app module, which may have no layout method at all.
+	:param appModule: what `layoutProvider` chose, which may have no layout method at all.
 	:param focus: the focus, passed to the method.
 	:param area: the room it has.
 	:return: (layout, None), or (None, None) when there is no layout here, or (None, reason)

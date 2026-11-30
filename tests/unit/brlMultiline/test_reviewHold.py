@@ -161,6 +161,72 @@ class TestStartingAndEndingTheHold(HoldCleared):
 			noted.assert_called_once()
 
 
+def keyFor(scriptName, key="a"):
+	"""A keyboard gesture: a key, with the command NVDA would run for it, or None."""
+	gesture = type("KeyboardInputGesture", (), {})()
+	gesture.script = gestureFor(scriptName).script
+	gesture.mainKeyName = key
+	gesture.modifiers = ()
+	return gesture
+
+
+class TestTypingWhileTheInputLineIsApart(HoldCleared):
+	"""With the terminal's layout up, the input line has a row of its own, so the reader may type
+	a command while reading output in the band. Phase 5 of docs/design/terminal-plan.md."""
+
+	def setUp(self):
+		super().setUp()
+		self.terminal = object()
+		self.host = types.SimpleNamespace(isUp=True, name="terminal")
+		plugin = types.SimpleNamespace(appLayouts=self.host)
+		patches_ = [
+			mock.patch.object(reviewHold.flowCursor, "reviewObject", return_value=self.terminal),
+			mock.patch.object(reviewHold, "isTerminal", side_effect=lambda obj: obj is self.terminal),
+			mock.patch.object(reviewHold, "_isFlowing", return_value=True),
+			mock.patch.object(reviewHold.flowCursor, "isReviewing", return_value=True),
+			mock.patch.object(reviewHold.api, "getFocusObject", return_value=self.terminal),
+			mock.patch("brlMultiline.getPlugin", return_value=plugin, create=True),
+		]
+		for patch in patches_:
+			patch.start()
+			self.addCleanup(patch.stop)
+		reviewHold.noteReaderReviewMove(None)
+
+	def press(self, gesture):
+		reviewHold.decideExecuteGesture(gesture)
+		return reviewHold.isHolding(self.terminal)
+
+	def test_typingKeepsTheHold(self):
+		self.assertTrue(self.press(keyFor(None)))
+		self.assertTrue(self.press(keyFor("script_caret_backspaceCharacter", "backspace")))
+		self.assertTrue(self.press(keyFor("script_caret_moveByCharacter", "leftArrow")))
+		self.assertTrue(self.press(keyFor("script_caret_moveByLine", "upArrow")))
+		self.assertTrue(self.press(keyFor("script_flush_queuedChars", "tab")))
+
+	def test_typingOnABrailleKeyboardKeepsTheHold(self):
+		self.assertTrue(self.press(gestureFor("script_braille_dots")))
+		self.assertTrue(self.press(gestureFor("script_braille_eraseLastCell")))
+		self.assertTrue(self.press(gestureFor("script_braille_toggleShift")))
+
+	def test_enterEndsTheHold(self):
+		self.assertFalse(self.press(keyFor("script_flush_queuedChars", "enter")))
+
+	def test_otherCommandsStillEndTheHold(self):
+		self.assertFalse(self.press(gestureFor("script_reportCurrentFocus")))
+
+	def test_typingEndsTheHoldWithoutTheTerminalsLayout(self):
+		self.host.name = "chat"
+		self.assertFalse(self.press(keyFor(None)))
+
+	def test_typingEndsTheHoldWhereTheLayoutIsDown(self):
+		self.host.isUp = False
+		self.assertFalse(self.press(keyFor(None)))
+
+	def test_typingInAnotherPaneEndsTheHold(self):
+		with mock.patch.object(reviewHold.api, "getFocusObject", return_value=object()):
+			self.assertFalse(self.press(keyFor(None)))
+
+
 class TestRecognisingTerminals(unittest.TestCase):
 	def setUp(self):
 		class Terminal:

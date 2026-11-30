@@ -59,7 +59,9 @@ worth building until someone needs it.
 ## The app module's side
 
 One method on the app module, found by name like the flow attributes, so an app module keeps
-working unchanged with BrlMultiline absent, disabled or older:
+working unchanged with BrlMultiline absent, disabled or older. The focus may have it too, as an
+overlay class for one kind of object across applications does, and is asked first; see
+`layoutProvider` and the terminal's layout in terminal-plan.md:
 
 ```python
 def brlMultilineLayout(self, focus, display):

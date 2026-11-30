@@ -289,7 +289,12 @@ your own arrangement back. While it is up, a flow on that display waits with you
 Like every setting here it can be set in a configuration profile, so you can allow it for one
 application and nowhere else. The [Teams add-on](https://github.com/travisroth/ms-teams) offers
 one: while you type in a chat, the history above and the compose box below. Moving into the
-history takes the layout down, so the whole display follows you there.
+history takes the layout down, so the whole display follows you there. Terminals offer one
+too, on a display with three rows or more: the terminal read in the rows above, and on the
+bottom row the line you are typing on. Once you have reviewed up into the output, typing a
+command keeps your place there, so you can read a path or a name while you type it; Enter, or
+any command that is not reading, gives the rows above back to the caret. While you review output
+and more arrives below you, the last cell of the bottom row shows dots 3, 6, 7 and 8.
 
 With several displays combined, the focus stays on the display you put it on. If that display
 has one row, such as a Focus 80, the rest of the layout goes on another display. If it has rows
@@ -1975,7 +1980,8 @@ as" to see what your app module offers, whether or not it is allowed. The design
 An app module may offer a layout for where the focus is, so that related things are read
 together: a chat's messages above its compose box, or a message list beside its reading pane. As
 with the flow attributes, there is nothing to import. Give the app module a method named
-`brlMultilineLayout`:
+`brlMultilineLayout`. An overlay class may have it instead, for one kind of object in any
+application; the focus is asked before its app module.
 
 ```python
 def brlMultilineLayout(self, focus, area):

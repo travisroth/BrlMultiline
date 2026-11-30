@@ -42,6 +42,13 @@ if TYPE_CHECKING:
 _generations = itertools.count(1)
 """Numbers each reading a pin makes, so that a bookmark from one cannot match another's."""
 
+OWN_REGIONS_METHOD = "brlMultilineRegions"
+"""A method an object shown in a segment may have, answering the braille regions to show for it.
+
+For something that is not a whole object, such as a terminal's input line, which NVDA's regions
+for the terminal would freeze at the line it was on when first shown. Its regions are not pinned,
+and it is never read as a flow."""
+
 MIN_FLOW_ROWS = 2
 """The fewest rows a segment can show a pinned document or table as a flow in.
 
@@ -183,18 +190,27 @@ class ObjectMonitor:
 		except (ValueError, AttributeError):
 			return str(obj.role)
 
+	def ownRegions(self):
+		""":return: the object's L{OWN_REGIONS_METHOD}, where it has one, or None."""
+		method = getattr(self.obj, OWN_REGIONS_METHOD, None)
+		return method if callable(method) else None
+
 	def buildRegions(self) -> list["Region"]:
 		"""Generate the regions for the monitored object, marked for its segment.
 
 		NVDA chooses the regions; a text region is replaced by one reading from a position of its
-		own, keeping the choice of region in NVDA's hands.
+		own, keeping the choice of region in NVDA's hands. An object with L{OWN_REGIONS_METHOD}
+		chooses its own instead, and they are used as they are.
 		"""
+		own = self.ownRegions()
 		regions: list["Region"] = []
-		for region in getFocusRegions(self.obj, review=False):
-			pinned = pinnedCounterpart(region)
+		for region in own() if own is not None else getFocusRegions(self.obj, review=False):
+			pinned = pinnedCounterpart(region) if own is None else None
 			if pinned is not None:
 				pinned.update()
 				region = pinned
+			elif own is not None:
+				region.update()
 			region.targetSegment = self.segmentKey
 			regions.append(region)
 		return regions
@@ -262,7 +278,11 @@ class ObjectMonitor:
 		:return: whether there is a flow to draw.
 		"""
 		size = (segment.rect.numRows, segment.rect.numCols)
-		if size[0] < self._minimumRows(size[0]) or not hasattr(segment, "attach"):
+		if (
+			self.ownRegions() is not None
+			or size[0] < self._minimumRows(size[0])
+			or not hasattr(segment, "attach")
+		):
 			self._dropFlow(segment)
 			return False
 		if self.controller is not None and self._tableHasGrown():
