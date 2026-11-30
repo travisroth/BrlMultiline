@@ -414,9 +414,32 @@ session, names replaced, and runs the commands and the moves on them.
 
 Third run, with the prefixes: the latest output, previous and next command and a command's own
 output all worked in that already open session, and the flow put the line each landed on at the
-top of the band. Still to try: the rest of phase 0's list (Claude Code signed in, the notification
-mode, "Report dynamic content changes" off, a custom binding of Enter), with no display, and under
-a manual focus tether.
+top of the band. Still to try: the notification mode, "Report dynamic content changes" off, a
+custom binding of Enter, with no display, and under a manual focus tether.
+
+Fourth run, Claude Code signed in, in screen reader mode, by the probe (`run-claude1.txt`, no
+text kept):
+
+1. Three of the four messages came out as "inserted above the caret's region", decision 5's case
+   for a program with an input box, so they make input marks. The fourth, and the Enter that
+   chose a slash command, came out as "changed in place", so they make none and the latest output
+   command says "Output not found" until the next message. Whether NVDA+Alt+O lands on the
+   message's `you:` line is not yet confirmed.
+2. The choice menu asked for a number rather than arrows, which fits screen reader mode, and
+   answering made an ordinary input mark.
+3. In the slash command menu, arrowing changed what NVDA said by little or nothing. With no Enter
+   pressed, Claude Code rewrote 23 to 27 lines at a time, every few seconds, which fits its
+   redrawing the menu on each arrow key. Two samples of the menu, before and after two Down
+   Arrows (`run-cluadeslash1.txt` and `2`), are identical to the character: fifteen commands
+   listed above the `$ /` input line, no marker on any, and the caret on the input line, so NVDA,
+   which follows text and the caret, has nothing to follow. Nor is it formatting: the probe's
+   `colours` (`run-colours.txt`), read before and after an arrow, gave every row of the menu and
+   the 15 above it the same default colours, 0C0C0C behind CCCCCC at weight 400, the whole row and
+   its first character alike, and no row mixed. Claude Code's screen reader mode appears to drop
+   colour altogether, and shows which item is chosen in no way UIA can see. There is nothing for
+   the add-on to follow; it is Claude Code's to fix, and typing more of the command to narrow the
+   list is the way around it meanwhile. That the probe reads colours where they exist is not yet
+   shown.
 
 ## Open questions
 

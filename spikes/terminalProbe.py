@@ -72,6 +72,11 @@ since it writes terminal text::
 
 	probe.sample(r"C:\\code\\BrlMultiline\\spikes\\terminalProbeOut\\sample1.txt")
 
+To find a menu's highlight shown only by colour, with the menu open, put focus back in the
+terminal within five seconds of each, arrowing in the menu between them::
+
+	probe.colours()
+
 Then::
 
 	probe.report()            # to the log and the clipboard
@@ -110,7 +115,7 @@ import api
 import textInfos
 from logHandler import log
 
-VERSION = 5
+VERSION = 6
 """Said by `start` and `report`, so a run shows which copy of the probe made it."""
 
 MAX_EVENTS = 20000
@@ -935,6 +940,65 @@ def _checkRangesNow() -> None:
 			entry["failed"] = f"{type(error).__name__}: {error}"
 		_append(entry)
 	_saying(f"{held} of {len(_ranges)} ranges hold the same text")
+
+
+def colours(rows: int = 30, delaySeconds: float = 5.0) -> None:
+	"""Record the colours and weight of the caret's row and the rows above it, to find a highlight
+	shown only by formatting, as a menu's chosen item may be. Records no text.
+
+	Run it once, arrow in the menu, and run it again: the rows whose values changed between the two
+	are the highlight.
+
+	:param rows: how many rows above the caret's.
+	"""
+	_later(int(delaySeconds * 1000), _coloursNow, rows)
+
+
+def _attributes(rangeObj) -> str:
+	import UIAHandler
+
+	mixed = UIAHandler.handler.ReservedMixedAttributeValue if UIAHandler.handler else None
+	values = []
+	for name, attribute in (
+		("back", UIAHandler.UIA_BackgroundColorAttributeId),
+		("fore", UIAHandler.UIA_ForegroundColorAttributeId),
+		("weight", UIAHandler.UIA_FontWeightAttributeId),
+	):
+		try:
+			value = rangeObj.GetAttributeValue(attribute)
+			values.append(f"{name} {'mixed' if value is mixed or value == mixed else value}")
+		except Exception as error:
+			values.append(f"{name} unreadable ({type(error).__name__})")
+	return ", ".join(values)
+
+
+def _coloursNow(rows: int) -> None:
+	obj = _focusedTerminal()
+	if obj is None:
+		_saying("The focus is not a terminal")
+		return
+	entry: dict[str, Any] = {"call": "colours", "object": _describe(obj)}
+	try:
+		caret = obj.makeTextInfo(textInfos.POSITION_CARET)
+		caret.expand(textInfos.UNIT_LINE)
+		caret.collapse()
+		for offset in range(0, -rows - 1, -1):
+			row = caret.copy()
+			if offset and row.move(textInfos.UNIT_LINE, offset) != offset:
+				break
+			row.expand(textInfos.UNIT_LINE)
+			first = row.copy()
+			first.collapse()
+			first.expand(textInfos.UNIT_CHARACTER)
+			text = row.text
+			entry[f"row {offset}"] = (
+				f"{len(text.rstrip())} chars; row: {_attributes(row._rangeObj)}; "
+				f"first character: {_attributes(first._rangeObj)}"
+			)
+	except Exception as error:
+		entry["failed"] = f"{type(error).__name__}: {error}"
+	_append(entry)
+	_saying("Colours recorded" if "failed" not in entry else "Recording colours failed")
 
 
 def moves(delaySeconds: float = 5.0) -> None:
