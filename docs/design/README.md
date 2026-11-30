@@ -110,7 +110,7 @@ Read the files in this order:
 21. [terminal-plan.md](terminal-plan.md) — the plan for reading a terminal by its structure: a
    browse mode copy of the buffer, going to where the latest command's output starts, and moving
    from command to command, through one overlay class for Windows Terminal, the console and
-   PuTTY. Designed and reviewed, not built. Read review-flow-plan.md first.
+   PuTTY. Phase 0 probed and phase 1, the browse mode copy, built. Read review-flow-plan.md first.
 
 ## Project background
 

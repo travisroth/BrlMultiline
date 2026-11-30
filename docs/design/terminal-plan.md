@@ -9,7 +9,9 @@ Read [review-flow-plan.md](review-flow-plan.md) first, for how the flow follows 
 cursor and holds the reader's place against output, and
 [app-layouts-plan.md](app-layouts-plan.md) for laying out a display for one kind of object.
 
-Status: designed and reviewed, nothing built. Phase 0, a probe, comes first. "Review of the
+Status: phase 0, the probe, run in Windows Terminal's diffing mode; "What phase 0 found" has the
+results and what is still to test. Phase 1, the frozen copy, built on NVDA+Alt+B and confirmed in
+Windows Terminal: it opens as quickly as NVDA's other browse mode messages. "Review of the
 first draft" says what the review changed.
 
 ## The problem
@@ -295,6 +297,52 @@ layered keys.
 5. **Phase 4, prompts before the add-on listened**: the rest of decision 8, so that history can
    be moved through, with weaker headings in the copy.
 6. **Phase 5, the layout**: decision 11.
+
+## What phase 0 found
+
+Four runs of `spikes/terminalProbe.py` in Windows Terminal's diffing mode, with PowerShell 7
+(which leaves PSReadLine off when it detects a screen reader), WSL, git and vim, and one of the
+Enter keys: the keyboard's, the numpad's, and the braille Enter of the Monarch and of a Focus 40.
+
+1. **Enter.** Each of the four reaches the decider in a terminal as a keyboard Enter or numpad
+   Enter with `script_flush_queuedChars` as its script, makes one candidate and is delivered
+   once. A braille Enter arrives first as the braille gesture, `script_braille_enter`, and then
+   as the keyboard Enter NVDA emulates for it; only the second made a candidate. Decision 3 holds
+   as written. Outside a terminal the numpad Enter's script is `script_caret_newLine`, and no
+   candidate was made.
+   1. An Enter pressed before any copy exists has nothing to compare with. The first copy is
+      taken once the caret is still after the terminal gains focus, not at the first key.
+   2. An Enter on an empty prompt wrote one line, the fresh prompt, and came out as "written
+      after the anchor". Telling that from a command that printed one line is decision 5's "no
+      output", which needs the line to be recognised as a prompt (decision 8).
+2. **The buffer fills and circles.** At 8,919 lines Windows Terminal drops the oldest line for
+   each new one, so a UIA range kept from before an Enter points at different text afterwards.
+   Ranges are not kept; decision 7's "range where the terminal's ranges survive" never applies in
+   a full buffer, and a mark is found by its text and neighbours alone.
+3. **Finding by content is cheap and sure.** Reading all 8,919 lines takes about 10 ms, and
+   finding a 61 line copy in them under 1 ms. Where the copy appears more than once, the place
+   where more of it follows wins, which tells two runs of an identical command apart. Output
+   longer than the buffer has pushed the copy out, and the honest answer is "not found".
+4. **Rows are padded.** Each row of the text is padded with spaces to the window's width, except
+   the row where the text ends. The caret's line is that row before an Enter and a padded one
+   after, so lines are compared without their trailing spaces.
+5. **Decision 5's comparison works for the shell.** Every shell command, from a one line echo to
+   971 lines, came out as "written after the anchor" with the output on the next line, also when
+   the reader typed after the copy was taken. `git log` through its pager stays in the main
+   buffer (git's default `LESS=FRX`). `git add -p` prints line by line, so each answer is
+   ordinary output, not a menu.
+6. **The alternate screen shows.** While vim runs, the terminal's text is the screen alone, 30
+   lines instead of 8,919. Inside it Enters came out as unchanged, changed in place or only below
+   the caret, never as output; leaving it, the copy is not found. Decision 6 holds, and the
+   line count is the signal.
+7. **Leaving the alternate screen is costly in NVDA itself.** NVDA's diff reports the whole
+   buffer as new text, 7,088 lines and 862,000 characters, and blocks NVDA for about 3.2
+   seconds. Entering it, NVDA's selection tracking raises a COMError, heard as error sounds.
+   Both are NVDA's, not the add-on's; the overlay could spare the reader the first.
+
+Still to test, with phase 2, which is the first to rely on them: Claude Code (run 3 showed a few
+lines above the prompt changing, which fits its input box, unconfirmed), the notification mode,
+"Report dynamic content changes" off, a custom binding of Enter, and open questions 2, 3 and 6.
 
 ## Open questions
 

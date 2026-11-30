@@ -1377,7 +1377,8 @@ entries matching whole words in any capitals.
 
 Every command is in the **BrlMultiline** category in NVDA menu, Preferences, Input Gestures.
 Most have no key assigned: choose the ones you want and assign keys, ideally on the display
-itself. The drawing commands are the exception, and come with keys on the Monarch's keyboard.
+itself. The drawing commands are the exception, and come with keys on the Monarch's keyboard,
+as does the terminal command, on NVDA+Alt+B.
 
 Command names start with what they act on, such as Graphics, Table, Navigation, Monitoring,
 Misc, or Debug, so related commands are grouped together. Include the prefix when searching in
@@ -1737,6 +1738,18 @@ change, and everything else comes from the normal configuration.
   Gestures does it, so open it from a web page to assign browse mode commands. A key for a
   command that isn't available from there is listed under "Unavailable from here," so you can
   still remove it.
+
+### Terminals
+
+These work in Windows Terminal, the Windows console and PuTTY, and nowhere else.
+
+**Terminal: Open the terminal's text in browse mode, where it does not move as output arrives.**
+NVDA+Alt+B. Opens a copy of everything the terminal holds, as it was when you pressed the key, in
+a browse mode window. Output that arrives afterwards does not move it, so you can read, search
+with NVDA's find, and read it as a flow at your own pace. Press Control+End to go to the latest
+output, and Escape to close it. In Windows Terminal and newer consoles the copy includes the
+scrollback; in PuTTY and older consoles only what is on the screen can be read, and the window's
+title says "Terminal screen".
 
 ### Diagnostics
 

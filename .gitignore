@@ -24,6 +24,7 @@ spikes/tableSnapshotOut/
 
 # The review flow probe's reports hold the text of whatever terminal and documents it ran over.
 spikes/reviewProbeOut/
+spikes/terminalProbeOut/
 
 # The reader's braille substitutions, written by the add-on as it runs, and the
 # candidates it compiles to check them. See addon/globalPlugins/brlMultiline/userBrailleTable.py.

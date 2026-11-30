@@ -369,6 +369,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			super().terminate()
 
+	def chooseNVDAObjectOverlayClasses(self, obj, clsList):
+		"""Give every terminal `terminalReading.TerminalReading`. See docs/design/terminal-plan.md,
+		decision 1."""
+		from . import terminalReading
+
+		if terminalReading.isTerminalClassList(clsList):
+			clsList.insert(0, terminalReading.TerminalReading)
+
 	# Events
 
 	def event_gainFocus(self, obj, nextHandler):
