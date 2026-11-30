@@ -3111,6 +3111,7 @@ def _installPluginStubs() -> None:
 		script=scriptDecorator,
 		isScriptWaiting=lambda: SCRIPT_STATE["waiting"],
 		willSayAllResume=lambda gesture: SCRIPT_STATE["sayAllResuming"],
+		getLastScriptRepeatCount=lambda: 0,
 	)
 	_module("keyboardHandler", keyCounter=0, KeyboardInputGesture=KeyboardInputGesture)
 	_module(

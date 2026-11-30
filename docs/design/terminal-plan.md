@@ -11,8 +11,9 @@ cursor and holds the reader's place against output, and
 
 Status: phase 0, the probe, run in Windows Terminal's diffing mode; "What phase 0 found" has the
 results and what is still to test. Phase 1, the frozen copy, built on NVDA+Alt+B and confirmed in
-Windows Terminal: it opens as quickly as NVDA's other browse mode messages. "Review of the
-first draft" says what the review changed.
+Windows Terminal: it opens as quickly as NVDA's other browse mode messages. Phase 2, marks and
+going to them, built and confirmed in Windows Terminal with the Monarch; "How phase 2 is built"
+says where it settled what the decisions left open and what the hardware runs found. "Review of the first draft" says what the review changed.
 
 ## The problem
 
@@ -344,6 +345,79 @@ Still to test, with phase 2, which is the first to rely on them: Claude Code (ru
 lines above the prompt changing, which fits its input box, unconfirmed), the notification mode,
 "Report dynamic content changes" off, a custom binding of Enter, and open questions 2, 3 and 6.
 
+## How phase 2 is built
+
+`terminalMarks.py` holds the comparison, the marks and the prompt shapes, NVDA free;
+`terminalReading.py` watches the caret and output and runs the commands;
+`reviewHold.decideExecuteGesture` passes a submitting Enter to the main thread.
+
+1. **Keys.** NVDA+Alt+O goes to the start of the latest output, and pressed twice to the line
+   Enter was pressed on. NVDA+Alt+Page Up and Page Down go to the previous and next command's
+   line. NVDA+Alt+Shift+O goes from a command's line to its output. All are bound only in
+   terminals, and none is used by NVDA.
+2. **The copy** is taken 300 ms after the caret last moved, and when the terminal gains focus, so
+   the first Enter has one. An Enter's output is judged 800 ms after the last output or caret
+   move, and at the latest 15 seconds after the Enter; a command still silent then stays
+   waiting, and is judged when its output comes. Every command judges a waiting Enter first.
+3. **Trailing blank lines** are left out of both readings before they are compared, so a command
+   that has printed nothing yet is "unchanged", not "written after".
+4. **The alternate screen needs no test of its own.** It keeps its size, so an Enter inside it
+   never makes the text grow and never makes a mark; going in or out of it, the copy is not
+   found. Decision 6 holds without the line count.
+5. **A mark is its context.** It keeps the four lines above the start of its output, more where
+   fewer than two of those have text, and no range (phase 0, item 2). A mark is found where its
+   context matches, nearest above the newer mark found before it, the newest looked for from the
+   end. So identical commands run one after another are each found in their place, where
+   decision 7 would have skipped them as found more than once; a mark is skipped only when its
+   context is gone, and the others are still looked for.
+6. **An Enter at an empty prompt** writes only a fresh prompt, makes no mark, and leaves the
+   latest output where it was. A command that printed nothing is marked with no output, and the
+   latest output command says "No output"; pressed twice it goes to the command.
+7. **Prompts are the built-in shapes only**, each after any number of the prefixes an
+   environment or a remote session adds: conda's or a virtual environment's `(base) `, and
+   PowerShell remoting's `[server]: `. Learning them from the reader's prompt is phase 4. An
+   Enter in Claude Code makes an input mark, so it is found by the latest output command but not
+   by previous and next command. In screen reader mode Claude Code shows the reader's messages
+   as `you: ` lines and its input as `$ ` followed by a no-break space; neither is a shell prompt.
+8. **Commands already in the text are found by their prompt**, brought forward from phase 4: a
+   terminal open before the add-on watched it has no marks. A line with a prompt shape and a
+   command after it counts where another prompt follows, so the line being typed on does not.
+   Previous and next command move through these and the marks together, a mark taking the place
+   of the prompt it was made at; where no Enter has been marked, the latest output is the last of
+   them.
+9. **Output starts at its first line with text** (open question 6), looked for before the next
+   command's line.
+10. **The jump** is noted for the band as quick navigation's `terminalMark`, which grounds, then
+    `api.setReviewPosition` and the line spoken as `review_currentLine` speaks it.
+11. **Moving to a line counts rows.** Windows Terminal's line unit moves by rows of the window,
+    and its text puts no line end between the rows of a line that wraps, so a line's index in the
+    text is not its row. Moving by characters is no better, since the text pads each row with
+    spaces and the unit counts cells. The width is read from the padding, the commonest line
+    length, and each line takes its length over the width in rows. The move is made from
+    whichever end of the text is nearer, and the row landed on, and the row above it, are checked
+    against the text; where they differ, eight rows either side are tried. The probe's `moves`
+    confirmed it in a full buffer of 8,924 lines: 62 lines wrap, the rows worked out (9,031) are
+    the line unit's (9,032) less the last, and counting text lines or characters from the start
+    misses every line below the first wrap, while counting rows lands on all of them, in 7 to
+    20 ms.
+
+Hardware, first run in Windows Terminal: a terminal already open had no marks, and the latest
+output command said there were none (item 8); jumps failed or landed on a different prompt that
+read the same (item 11). The tests had used made-up lines, as the probe keeps no text; they now
+model Windows Terminal's padded and wrapped rows, and `probe.sample` saves a made-up session's
+lines to test against.
+
+Second run: jumps landed, but the reader's prompt was conda's `(base) PS C:\...>`, which no shape
+matched, so no command was found by its prompt and every mark was an input mark; only the WSL
+bash lines counted as commands (item 7). `test_terminalSample.py` holds the last lines of that
+session, names replaced, and runs the commands and the moves on them.
+
+Third run, with the prefixes: the latest output, previous and next command and a command's own
+output all worked in that already open session, and the flow put the line each landed on at the
+top of the band. Still to try: the rest of phase 0's list (Claude Code signed in, the notification
+mode, "Report dynamic content changes" off, a custom binding of Enter), with no display, and under
+a manual focus tether.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already
@@ -363,8 +437,8 @@ lines above the prompt changing, which fits its input box, unconfirmed), the not
    to the caret only in a terminal the band is showing. A reader with no display reviewing output
    loses their place to "review cursor follows system caret" as before. That is a change to the
    review hold, not to this plan.
-6. **Should the start of output skip blank lines?** Most commands print one first. Probably, with
-   the review cursor landing on the first line that has text.
+6. **Should the start of output skip blank lines?** Most commands print one first. Phase 2 lands
+   on the first line that has text; the hardware check says whether that is right.
 
 ## Review of the first draft
 

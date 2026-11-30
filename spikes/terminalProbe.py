@@ -62,6 +62,16 @@ To see whether a text range survives, put the caret on a line of output, then::
 Check after printing enough to fill the buffer, after resizing the window, and after running and
 quitting `less`.
 
+To see how rows and lines differ and whether moving to a line lands on it, put focus in a
+terminal with plenty of output, some of it in long lines that wrap, within five seconds of::
+
+	probe.moves()
+
+To save a session's last lines for the tests, padding kept, in a session of made-up commands only,
+since it writes terminal text::
+
+	probe.sample(r"C:\\code\\BrlMultiline\\spikes\\terminalProbeOut\\sample1.txt")
+
 Then::
 
 	probe.report()            # to the log and the clipboard
@@ -91,6 +101,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 from collections import deque
 from typing import Any
@@ -99,7 +110,7 @@ import api
 import textInfos
 from logHandler import log
 
-VERSION = 4
+VERSION = 5
 """Said by `start` and `report`, so a run shows which copy of the probe made it."""
 
 MAX_EVENTS = 20000
@@ -924,6 +935,116 @@ def _checkRangesNow() -> None:
 			entry["failed"] = f"{type(error).__name__}: {error}"
 		_append(entry)
 	_saying(f"{held} of {len(_ranges)} ranges hold the same text")
+
+
+def moves(delaySeconds: float = 5.0) -> None:
+	"""Measure how the focused terminal's rows and lines differ, and whether each way of moving to a
+	line lands on it. Records lengths, counts and yes or no, never text."""
+	_later(int(delaySeconds * 1000), _movesNow)
+
+
+def _landsOn(obj, info, lines: list[str], index: int) -> str:
+	try:
+		return "yes" if _addonModule("terminalReading").lineIndex(obj, info) == index else "no"
+	except Exception as error:
+		return f"unreadable ({type(error).__name__})"
+
+
+def _movesNow() -> None:
+	obj = _focusedTerminal()
+	if obj is None:
+		_saying("The focus is not a terminal")
+		return
+	marks = _addonModule("terminalMarks")
+	reading = _addonModule("terminalReading")
+	entry: dict[str, Any] = {"call": "moves", "object": _describe(obj)}
+	try:
+		raw = obj.makeTextInfo(textInfos.POSITION_ALL).text
+		padded = marks.rawLines(raw)
+		lines = marks.splitLines(raw)
+		width = marks.rowWidth(padded)
+		counts = marks.rowsOf(padded, width)
+		lengths: dict[int, int] = {}
+		for line in padded:
+			lengths[len(line)] = lengths.get(len(line), 0) + 1
+		entry["text lines"] = len(lines)
+		entry["commonest lengths"] = sorted(lengths.items(), key=lambda item: -item[1])[:5]
+		entry["width found"] = width
+		entry["lines longer than the width"] = sum(1 for count in counts if count > 1)
+		entry["rows worked out"] = sum(counts)
+		first = obj.makeTextInfo(textInfos.POSITION_FIRST)
+		first.collapse()
+		entry["rows by the line unit"] = first.move(textInfos.UNIT_LINE, 10 * len(lines) + 1000) + 1
+		entry["caret line by text"] = reading.lineIndex(obj, obj.makeTextInfo(textInfos.POSITION_CARET))
+		starts = [0, *(match.end() for match in re.finditer(r"\r\n|\r|\n", raw))]
+		withText = [index for index, line in enumerate(lines) if line]
+		targets = (
+			sorted(
+				{
+					withText[-1],
+					withText[max(0, len(withText) - 5)],
+					withText[max(0, len(withText) - 30)],
+					withText[len(withText) // 2],
+					withText[0],
+				},
+			)
+			if withText
+			else []
+		)
+		for index in targets:
+			result: dict[str, Any] = {}
+			info = obj.makeTextInfo(textInfos.POSITION_FIRST)
+			info.collapse()
+			info.move(textInfos.UNIT_LINE, index)
+			result["by text line count from the start"] = _landsOn(obj, info, lines, index)
+			info = obj.makeTextInfo(textInfos.POSITION_FIRST)
+			info.collapse()
+			info.move(textInfos.UNIT_LINE, sum(counts[:index]))
+			result["by worked out rows from the start"] = _landsOn(obj, info, lines, index)
+			info = obj.makeTextInfo(textInfos.POSITION_FIRST)
+			info.collapse()
+			info.move(textInfos.UNIT_CHARACTER, starts[index])
+			result["by characters from the start"] = _landsOn(obj, info, lines, index)
+			started = time.perf_counter()
+			found = reading.lineAt(obj, raw, lines, index)
+			result["the add-on's lineAt"] = (
+				"not found" if found is None else _landsOn(obj, found, lines, index)
+			)
+			result["lineAt ms"] = round((time.perf_counter() - started) * 1000, 1)
+			entry[f"line {index} of {len(lines)}, {counts[index]} rows"] = result
+	except Exception as error:
+		entry["failed"] = f"{type(error).__name__}: {error}"
+	_append(entry)
+	_saying("Moves measured" if "failed" not in entry else "Measuring moves failed")
+
+
+def sample(path: str, count: int = 200) -> None:
+	"""Save the focused terminal's last lines, padding and line ends kept, to build tests from.
+
+	This writes terminal text. Use it only in a session of made-up commands. It waits five seconds
+	for the focus to be put back in the terminal.
+
+	:param path: the file to write, under spikes/terminalProbeOut, which git ignores.
+	:param count: how many lines from the end.
+	"""
+	_later(5000, _sampleNow, path, count)
+
+
+def _sampleNow(path: str, count: int) -> None:
+	obj = _focusedTerminal()
+	if obj is None:
+		_saying("The focus is not a terminal")
+		return
+	raw = obj.makeTextInfo(textInfos.POSITION_ALL).text
+	padded = _addonModule("terminalMarks").rawLines(raw)
+	os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+	with open(path, "w", encoding="utf-8") as file:
+		file.write(
+			f"# {len(padded)} lines in the terminal; the last {min(count, len(padded))} follow, one repr per line\n",
+		)
+		for line in padded[-count:]:
+			file.write(repr(line) + "\n")
+	_saying(f"Saved {min(count, len(padded))} lines")
 
 
 # The report.

@@ -1378,7 +1378,7 @@ entries matching whole words in any capitals.
 Every command is in the **BrlMultiline** category in NVDA menu, Preferences, Input Gestures.
 Most have no key assigned: choose the ones you want and assign keys, ideally on the display
 itself. The drawing commands are the exception, and come with keys on the Monarch's keyboard,
-as does the terminal command, on NVDA+Alt+B.
+as do the terminal commands, on NVDA+Alt and a letter or Page Up and Page Down.
 
 Command names start with what they act on, such as Graphics, Table, Navigation, Monitoring,
 Misc, or Debug, so related commands are grouped together. Include the prefix when searching in
@@ -1750,6 +1750,25 @@ with NVDA's find, and read it as a flow at your own pace. Press Control+End to g
 output, and Escape to close it. In Windows Terminal and newer consoles the copy includes the
 scrollback; in PuTTY and older consoles only what is on the screen can be read, and the window's
 title says "Terminal screen".
+
+The add-on notes where each command's output starts when you press Enter, so the next commands
+can take you there. They move the review cursor, say the line, and put it at the top of the
+flow, as a heading does in a document. Commands run before NVDA was watching, such as in a
+terminal that was already open, are found by their PowerShell, cmd or bash prompt. An Enter
+anywhere else that prints something, such as answering a question, still counts as the latest
+output.
+
+**Terminal: Moves the review cursor to where the latest output starts.** NVDA+Alt+O. Pressed
+twice, goes to the line you pressed Enter on. If the output has not arrived yet it says "Still
+waiting for output"; if the command printed nothing, "No output"; and if the place cannot be
+found, such as after a menu was redrawn or the output scrolled out of the terminal, "Output not
+found", and the review cursor stays where it is.
+
+**Terminal: Moves the review cursor to the previous command's line / next command's line.**
+NVDA+Alt+Page Up and NVDA+Alt+Page Down, from wherever the review cursor is.
+
+**Terminal: From a command's line, moves the review cursor to where its output starts.**
+NVDA+Alt+Shift+O, on a command's line, such as after moving there with Page Up.
 
 ### Diagnostics
 

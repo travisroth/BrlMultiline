@@ -31,9 +31,12 @@ GROUNDING_TYPES = frozenset(
 		"separator",
 		"figure",
 		"notLinkBlock",
+		"terminalMark",
 	},
 )
 """Which quick navigation moves put their target at the top of the band.
+
+`terminalMark` is a jump to a command or its output in a terminal; see `terminalReading.jumpTo`.
 
 Structural jumps, and anything named `heading`, by prefix. A list item, link, field, button or
 paragraph is a move within what is read, and only tracks the cursor.

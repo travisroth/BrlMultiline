@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Travis Roth
 # This file is covered by the GNU General Public License version 2.
 
-"""Tests for the frozen copy of a terminal's text, and for giving terminals their overlay class.
+"""Tests for the terminal overlay class: the frozen copy, watching for Enter, and the jumps.
 
-Phase 1 of docs/design/terminal-plan.md.
+Phases 1 and 2 of docs/design/terminal-plan.md. What an Enter did is tested in test_terminalMarks.
 """
 
 import sys
@@ -21,7 +21,9 @@ _objects = sys.modules.setdefault("NVDAObjects", types.ModuleType("NVDAObjects")
 if not hasattr(_objects, "NVDAObject"):
 	_objects.NVDAObject = type("NVDAObject", (), {})  # type: ignore[attr-defined]
 
-from brlMultiline import terminalCopy, terminalReading  # noqa: E402
+from brlMultiline import reviewHold, terminalCopy, terminalMarks, terminalReading  # noqa: E402
+
+from ._stubs import callAfterQueue, callLaterQueue  # noqa: E402
 
 
 class TestTextLines(unittest.TestCase):
@@ -159,12 +161,282 @@ class TestOpenCopy(unittest.TestCase):
 		self.assertEqual(self.said, ["Could not read the terminal"])
 
 
-class TestTheCommand(unittest.TestCase):
-	def test_itIsInInputGesturesWithADefaultKey(self):
-		function = terminalReading.TerminalReading.script_openTerminalCopy
-		self.assertTrue(function.__doc__)
-		self.assertEqual(function.category, terminalReading.SCRIPT_CATEGORY)
-		self.assertEqual(function.gestures, ["kb:NVDA+alt+b"])
+class TestTheCommands(unittest.TestCase):
+	def test_theyAreInInputGesturesWithDefaultKeys(self):
+		for name, gesture in (
+			("script_openTerminalCopy", "kb:NVDA+alt+b"),
+			("script_terminalLatestOutput", "kb:NVDA+alt+o"),
+			("script_terminalPreviousCommand", "kb:NVDA+alt+pageUp"),
+			("script_terminalNextCommand", "kb:NVDA+alt+pageDown"),
+			("script_terminalThisOutput", "kb:NVDA+alt+shift+o"),
+		):
+			function = getattr(terminalReading.TerminalReading, name)
+			self.assertTrue(function.__doc__, name)
+			self.assertEqual(function.category, terminalReading.SCRIPT_CATEGORY, name)
+			self.assertEqual(function.gestures, [gesture], name)
+
+
+class FakeInfo:
+	"""A position in a terminal's text: offsets into it, moved by rows or by characters.
+
+	The line unit stops at `TextTerminal.rows`, which differ from the text's lines where a row wraps.
+	"""
+
+	def __init__(self, terminal, start, end=None):
+		self.terminal = terminal
+		self.start = start
+		self.end = start if end is None else end
+
+	@property
+	def text(self):
+		return self.terminal.raw[self.start : self.end]
+
+	def copy(self):
+		return FakeInfo(self.terminal, self.start, self.end)
+
+	def collapse(self, end=False):
+		if end:
+			self.start = self.end
+		else:
+			self.end = self.start
+
+	def _row(self):
+		return max(index for index, row in enumerate(self.terminal.rows) if row <= self.start)
+
+	def move(self, unit, count):
+		if unit == "character":
+			self.start = self.end = min(self.start + count, len(self.terminal.raw))
+		else:
+			rows = self.terminal.rows
+			here = self._row()
+			there = min(max(0, here + count), len(rows) - 1)
+			self.start = self.end = rows[there]
+			return there - here
+		return count
+
+	def expand(self, unit):
+		rows = self.terminal.rows
+		here = self._row()
+		self.start = rows[here]
+		self.end = rows[here + 1] if here + 1 < len(rows) else len(self.terminal.raw)
+
+	def setEndPoint(self, other, which):
+		self.end = other.start if which == "endToStart" else other.end
+
+
+class TextTerminal:
+	"""A terminal NVDA can make positions in, its text given row by row.
+
+	See `windowsTerminal` for rows as Windows Terminal gives them.
+	"""
+
+	def __init__(self, rows):
+		self.raw = "".join(rows)
+		self.rows = []
+		offset = 0
+		for row in rows:
+			self.rows.append(offset)
+			offset += len(row)
+		self.windowHandle = 1
+
+	def makeTextInfo(self, position):
+		if position == "first":
+			return FakeInfo(self, 0)
+		if position == "last":
+			return FakeInfo(self, len(self.raw))
+		return FakeInfo(self, 0, len(self.raw))
+
+
+def windowsTerminal(lines, width=20):
+	"""A terminal whose rows are as Windows Terminal gives them: each padded to the width but the
+	last, and a line end only after the last row of a line, none between the rows of one that wraps."""
+	rows = []
+	for number, line in enumerate(lines):
+		chunks = [line[start : start + width] for start in range(0, max(len(line), 1), width)]
+		for count, chunk in enumerate(chunks):
+			isEnd = count == len(chunks) - 1
+			if number == len(lines) - 1 and isEnd:
+				rows.append(chunk)
+			else:
+				rows.append(chunk.ljust(width) + ("\r\n" if isEnd else ""))
+	return TextTerminal(rows)
+
+
+class TerminalPositions(unittest.TestCase):
+	def setUp(self):
+		for name, value in (
+			("POSITION_ALL", "all"),
+			("POSITION_FIRST", "first"),
+			("POSITION_CARET", "caret"),
+			("POSITION_LAST", "last"),
+			("UNIT_CHARACTER", "character"),
+			("UNIT_LINE", "line"),
+		):
+			patch = mock.patch(f"textInfos.{name}", value, create=True)
+			patch.start()
+			self.addCleanup(patch.stop)
+
+
+PROMPT = "PS C:\\code>"
+
+
+class TestFindingLines(TerminalPositions):
+	def setUp(self):
+		super().setUp()
+		history = []
+		for number in range(150):
+			history.append(f"{PROMPT} echo {number}")
+			# Every few commands print a line long enough to wrap onto a second and third row.
+			history.append((f"{number} " + "word " * (12 if number % 7 == 0 else 1)).rstrip())
+		self.lines = [*history, f"{PROMPT} git status", "On branch master", "", PROMPT, PROMPT]
+		self.terminal = windowsTerminal(self.lines)
+		self.raw, self.read = terminalReading.readAll(self.terminal)
+
+	def landsOn(self, index):
+		info = terminalReading.lineAt(self.terminal, self.raw, self.read, index)
+		self.assertIsNotNone(info, index)
+		self.assertEqual(terminalReading.lineIndex(self.terminal, info), index)
+
+	def test_theTextHasOneLineForEachLineThoughSomeWrap(self):
+		self.assertEqual(self.read, self.lines)
+		self.assertGreater(len(self.terminal.rows), len(self.lines))
+
+	def test_linesNearTheEndAreReachedPastWrappedRows(self):
+		for index in (len(self.lines) - 1, len(self.lines) - 4, len(self.lines) - 5, len(self.lines) - 30):
+			self.landsOn(index)
+
+	def test_linesNearTheStartAreReached(self):
+		for index in (0, 1, 2, 15):
+			self.landsOn(index)
+
+	def test_aLineInTheMiddleIsReachedThoughManyRowsWrapOnEitherSide(self):
+		self.landsOn(len(self.lines) // 2)
+
+	def test_anEmptyPromptIsToldFromTheOneBelowIt(self):
+		self.landsOn(len(self.lines) - 2)
+
+	def test_aLineWhoseWidthIsUnknownIsStillFoundNearby(self):
+		terminal = TextTerminal(["a\r\n", "b\r\n", "c"])
+		raw, lines = terminalReading.readAll(terminal)
+		info = terminalReading.lineAt(terminal, raw, lines, 1)
+		self.assertEqual(info.start, raw.index("b"))
+
+
+class TestJumping(TerminalPositions):
+	def setUp(self):
+		super().setUp()
+		terminalReading.flowQuickNav.forget()
+		self.addCleanup(terminalReading.flowQuickNav.forget)
+		self.reviewed = []
+		self.spoken = []
+
+		def review(info):
+			self.reviewed.append(info.start)
+			return True
+
+		for patch in (
+			mock.patch.object(terminalReading.api, "setReviewPosition", side_effect=review, create=True),
+			mock.patch.object(
+				terminalReading.speech,
+				"speakTextInfo",
+				side_effect=lambda info, **kwargs: self.spoken.append(info.text),
+			),
+		):
+			patch.start()
+			self.addCleanup(patch.stop)
+
+	def test_aJumpMovesReviewSaysTheLineOnceAndGroundsTheBand(self):
+		terminal = TextTerminal(["PS> echo 7\r\n", "7\r\n", "PS>"])
+		raw, lines = terminalReading.readAll(terminal)
+		terminalReading.jumpTo(terminal, raw, lines, 1)
+		self.assertEqual(self.reviewed, [raw.index("\n7") + 1])
+		self.assertEqual(self.spoken, ["7\r\n"])
+		self.assertIs(terminalReading.flowQuickNav.take(), True)
+
+
+KeyboardInputGesture = type("KeyboardInputGesture", (), {"mainKeyName": "enter", "modifiers": (), "script": None})
+
+
+class TestWatching(TerminalPositions):
+	def setUp(self):
+		super().setUp()
+		callLaterQueue.pending.clear()
+		callAfterQueue.discard()
+		terminalReading.stop()
+		self.addCleanup(terminalReading.stop)
+		self.terminal = object.__new__(terminalReading.TerminalReading)
+		self.terminal.windowHandle = 7
+		self.text = ["PS C:\\code> echo 7"]
+		self.said = []
+		self.jumps = []
+		for patch in (
+			mock.patch.object(terminalReading, "readAll", side_effect=lambda obj: ("", list(self.text))),
+			mock.patch.object(terminalReading.api, "getFocusObject", return_value=self.terminal),
+			mock.patch.object(terminalReading.ui, "message", side_effect=self.said.append),
+			mock.patch.object(
+				terminalReading,
+				"jumpTo",
+				side_effect=lambda obj, raw, lines, index: self.jumps.append(index),
+			),
+		):
+			patch.start()
+			self.addCleanup(patch.stop)
+		self.pane = terminalReading.paneOf(self.terminal)
+
+	def test_anEnterInTheHookIsPassedToTheMainThread(self):
+		reviewHold.decideExecuteGesture(KeyboardInputGesture())
+		self.assertEqual(len(callAfterQueue.pending), 1)
+		reviewHold.decideExecuteGesture(types.SimpleNamespace(script=None))
+		self.assertEqual(len(callAfterQueue.pending), 1)
+
+	def test_anEnterIsJudgedOnceOutputSettles(self):
+		self.pane.keepCopy(self.text, 0)
+		terminalReading.noteSubmission()
+		self.assertIs(self.pane.outcome, terminalMarks.Outcome.WAITING)
+		self.text += ["7", "PS C:\\code>"]
+		terminalReading.noteOutput(self.terminal)
+		callLaterQueue.fire()
+		self.assertIs(self.pane.outcome, terminalMarks.Outcome.MARKED)
+		self.assertEqual(callLaterQueue.pending, [])
+
+	def test_anEnterOutsideATerminalIsIgnored(self):
+		with mock.patch.object(terminalReading.api, "getFocusObject", return_value=object()):
+			terminalReading.noteSubmission()
+		self.assertEqual(callLaterQueue.pending, [])
+
+	def test_goingToTheLatestOutput(self):
+		terminalReading.goToLatestOutput(self.terminal)
+		self.assertEqual(self.said, ["No commands yet"])
+		self.pane.keepCopy(self.text, 0)
+		self.pane.enterPressed()
+		terminalReading.goToLatestOutput(self.terminal)
+		self.assertEqual(self.said[-1], "Still waiting for output")
+		self.text += ["", "7", "PS C:\\code>"]
+		terminalReading.goToLatestOutput(self.terminal)
+		# Past the blank line the command printed first.
+		self.assertEqual(self.jumps, [2])
+		with mock.patch.object(terminalReading, "getLastScriptRepeatCount", return_value=1):
+			terminalReading.goToLatestOutput(self.terminal)
+		self.assertEqual(self.jumps, [2, 0])
+
+	def test_aSilentCommandHasNoOutput(self):
+		self.pane.keepCopy(self.text, 0)
+		self.pane.enterPressed()
+		self.text += ["PS C:\\code>"]
+		terminalReading.goToLatestOutput(self.terminal)
+		self.assertEqual(self.said, ["No output"])
+		self.assertEqual(self.jumps, [])
+
+	def test_aCommandsOwnOutputFromItsLine(self):
+		self.pane.keepCopy(self.text, 0)
+		self.pane.enterPressed()
+		self.text += ["7", "PS C:\\code>"]
+		with mock.patch.object(terminalReading, "reviewLine", return_value=0):
+			terminalReading.goToThisOutput(self.terminal)
+		self.assertEqual(self.jumps, [1])
+		with mock.patch.object(terminalReading, "reviewLine", return_value=1):
+			terminalReading.goToThisOutput(self.terminal)
+		self.assertEqual(self.said, ["Not on a command"])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ that keeps their segment keeps the pin.
 """
 
 import contextlib
+import sys
 import time
 import types
 from collections.abc import Collection, Mapping
@@ -366,6 +367,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def terminate(self):
 		try:
 			self._shutDown()
+			# Only where a terminal was met, so the plugin never imports NVDA's object classes itself.
+			terminals = sys.modules.get(f"{__name__}.terminalReading")
+			if terminals is not None:
+				terminals.stop()
 		finally:
 			super().terminate()
 

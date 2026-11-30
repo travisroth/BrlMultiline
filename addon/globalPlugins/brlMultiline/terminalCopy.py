@@ -12,21 +12,17 @@ from __future__ import annotations
 
 import html
 
+from . import terminalMarks
+
 
 def textLines(text: str) -> list[str]:
-	"""Split a terminal's text into lines without their trailing spaces, and without the blank lines
+	"""Split a terminal's text into lines as `terminalMarks.splitLines` does, without the blank lines
 	after the last line with text.
-
-	Windows Terminal pads every row to the window's width except the one where its text ends, so
-	trailing spaces say nothing about the text. See docs/design/terminal-plan.md, What phase 0 found.
 
 	:param text: the terminal's text as NVDA reads it.
 	:return: its lines.
 	"""
-	lines = [line.rstrip() for line in text.splitlines()]
-	while lines and not lines[-1]:
-		lines.pop()
-	return lines
+	return terminalMarks.withoutTrailingBlanks(terminalMarks.splitLines(text))
 
 
 _SCREEN_ONLY_TEXT = frozenset({"ConsoleUIATextInfo", "DisplayModelTextInfo", "WinConsoleTextInfo"})

@@ -25,7 +25,9 @@ See docs/design/review-flow-plan.md, decision 8.
 
 from logHandler import log
 
-from . import flowCursor
+import wx
+
+from . import flowCursor, terminalMarks
 
 READING_PREFIXES = ("review_", "navigatorObject_", "scroll", "flowPanLines")
 """What a reading command's script is named, without `script_`: NVDA's review and object navigation
@@ -154,10 +156,19 @@ def keepsTheHold(gesture) -> bool:
 
 
 def decideExecuteGesture(gesture) -> bool:
-	"""NVDA's `decide_executeGesture` handler: end the hold on any gesture that is not reading.
+	"""NVDA's `decide_executeGesture` handler: end the hold on any gesture that is not reading, and
+	tell the terminal marks about an Enter that submits.
+
+	Runs in the keyboard hook, so the Enter is only passed on to the main thread. See
+	docs/design/terminal-plan.md, decisions 3 and 4.
 
 	:return: True always, since the gesture is never stopped, only noticed.
 	"""
+	try:
+		if terminalMarks.isSubmission(gesture):
+			wx.CallAfter(_noteSubmission)
+	except Exception:
+		log.debugWarning("BrlMultiline: could not check a gesture for an Enter", exc_info=True)
 	if _held is not None:
 		try:
 			if not keepsTheHold(gesture):
@@ -165,6 +176,12 @@ def decideExecuteGesture(gesture) -> bool:
 		except Exception:
 			log.debugWarning("BrlMultiline: could not check a gesture against the review hold", exc_info=True)
 	return True
+
+
+def _noteSubmission() -> None:
+	from . import terminalReading
+
+	terminalReading.noteSubmission()
 
 
 def install() -> None:
