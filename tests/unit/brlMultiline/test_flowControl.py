@@ -2446,3 +2446,18 @@ class TestTheCaretsLineShownApart(unittest.TestCase):
 		flow.caretApart = lambda: True
 		flow.syncToCursor()
 		self.assertFalse(budget.active)
+
+
+class TestPaddedLines(unittest.TestCase):
+	"""A terminal pads every line to its width, which would wrap onto rows of nothing."""
+
+	def test_aPaddedLineTakesOnlyTheRowsItsTextNeeds(self):
+		flow = controllerOver(["out 1" + " " * 30, " " * 40, "out 2" + " " * 30], numRows=4)
+		self.assertEqual([row.strip() for row in rowTexts(flow)], ["out 1", "", "out 2", ""])
+
+	def test_theCaretInThePaddingKeepsItsRow(self):
+		lines = ["p>" + " " * 30]
+		flow = controllerOver(lines, numRows=4, live=True, enter=False)
+		flow.source.obj.caretOffset = 20
+		flow.enterAtCursor()
+		self.assertEqual(flow.cursorRow(), 2)

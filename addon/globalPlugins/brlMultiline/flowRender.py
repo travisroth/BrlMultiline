@@ -59,6 +59,41 @@ def _rowsAreFixedWidth(buffer: BrailleBufferSegment) -> bool:
 	return bool(getattr(buffer, "fillRows", False)) and not getattr(buffer, "markCuts", False)
 
 
+def withoutBlankRowsAtTheEnd(rows: list, positions: list, region) -> tuple[list, list]:
+	"""Drop the rows at the end of a block that stand for nothing but spaces, keeping the first.
+
+	A terminal pads every line to its width with spaces, which would otherwise wrap onto rows
+	of nothing. Told by the text behind each cell. A row holding the cursor is kept, so a caret
+	in the padding has somewhere to be.
+
+	:param rows: the block's rows.
+	:param positions: the braille position each cell of each row stands for.
+	:param region: the block's region, for its text and cursor.
+	:return: the rows and positions kept.
+	"""
+	text = getattr(region, "rawText", None)
+	toRaw = getattr(region, "brailleToRawPos", None)
+	if not text or not toRaw or not text[-1].isspace():
+		return rows, positions
+	cursor = getattr(region, "brailleCursorPos", None)
+
+	def isSpace(position) -> bool:
+		if position == NO_POSITION:
+			return True
+		if not 0 <= position < len(toRaw):
+			return False
+		at = toRaw[position]
+		return 0 <= at < len(text) and text[at].isspace()
+
+	keep = len(rows)
+	while keep > 1:
+		place = positions[keep - 1]
+		if (cursor is not None and cursor in place) or not all(isSpace(position) for position in place):
+			break
+		keep -= 1
+	return rows[:keep], positions[:keep]
+
+
 class FlowRenderer:
 	"""Lays blocks out as rows for one band.
 
@@ -200,6 +235,8 @@ class FlowRenderer:
 		first = self._firstPrefix(block)
 		rest = self.indentPlan.continuationPrefixFor(block.depth)
 		rows, positions, more = self._indented(block, fromRow, first, rest)
+		if not more:
+			rows, positions = withoutBlankRowsAtTheEnd(rows, positions, block.region)
 		if not rows:
 			rows = [()]
 			positions = [()]

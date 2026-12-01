@@ -716,6 +716,12 @@ back.
    budget there leaves it active: every later operation then found it spent, refused every pan
    at once, and ran out of time on every review move. See `FlowController._endAboveTheCaret`.
 
+4. **Padded lines.** Windows Terminal pads every line to its width, which the reader sets, with
+   spaces, and the flow wrapped them onto rows of nothing: on 32 cells a blank line took several
+   rows. The renderer drops the rows at the end of a block that stand for nothing but spaces,
+   told by the text behind each cell, keeping the first and any row holding the cursor. See
+   `flowRender.withoutBlankRowsAtTheEnd`.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already
