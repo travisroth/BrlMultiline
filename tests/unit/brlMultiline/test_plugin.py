@@ -3812,6 +3812,11 @@ class TestAppLayoutsOnCombinedDisplays(PluginTestCase):
 		)
 		return handler
 
+	def setUp(self):
+		super().setUp()
+		# Spread, since kept a layout stays on the Focus 80 that holds the focus.
+		CONFIG["appLayoutSpread"] = True
+
 	def test_theDisplaysAreKnownToPlacementNotToTheAppModule(self):
 		appModule = LayoutAppModule()
 		lines = self.plugin.appLayoutReport(focusIn(appModule))
@@ -4405,6 +4410,7 @@ class TestAppLayoutsKeepTheFocusOnItsDisplay(PluginTestCase):
 
 	def test_theFocusStaysOnTheFocus80(self):
 		CONFIG["focusSegment"] = 0
+		CONFIG["appLayoutSpread"] = True
 		self.plugin.rebuildBuffer()
 		self.assertEqual(self.container.focusSegment.rect, SegmentRect(0, 0, 1, 80))
 		self.show()
@@ -4413,6 +4419,15 @@ class TestAppLayoutsKeepTheFocusOnItsDisplay(PluginTestCase):
 			self.container.segmentForKey("appLayout.0").rect,
 			SegmentRect(1, 0, MONARCH_ROWS, MONARCH_COLS),
 		)
+
+	def test_keptOnTheFocus80TheMonarchIsLeftAlone(self):
+		CONFIG["focusSegment"] = 0
+		self.plugin.rebuildBuffer()
+		before = [(spec.key, spec.rect) for spec in self.container.specs if spec.rect.row > 0]
+		self.show()
+		self.assertEqual(self.container.focusSegment.rect.row, 0)
+		self.assertEqual(self.container.segmentForKey("appLayout.0").rect.row, 0)
+		self.assertEqual([(spec.key, spec.rect) for spec in self.container.specs if spec.rect.row > 0], before)
 
 	def test_aMonarchHoldingTheFocusLeavesTheFocus80Alone(self):
 		CONFIG["focusSegment"] = -1
@@ -4426,6 +4441,84 @@ class TestAppLayoutsKeepTheFocusOnItsDisplay(PluginTestCase):
 		)
 		self.assertEqual(self.container.focusSegment.rect, SegmentRect(MONARCH_ROWS - 1, 0, 2, MONARCH_COLS))
 		self.assertEqual([spec.key for spec in self.container.specs if spec.rect.row == 0], before)
+
+
+class _RowsAppModule(LayoutAppModule):
+	"""Offers a layout only with rows to spare, its focus segment needing them, as a terminal does."""
+
+	def brlMultilineLayout(self, focus, area):
+		self.asked.append(area)
+		if area.rows < 3:
+			return None
+		return {
+			"name": "rows",
+			"segments": [
+				{"show": "focus", "flow": True, "needsRows": True},
+				{"size": 1, "show": FakeNavigatorObject("Line")},
+			],
+		}
+
+
+class TestSpreadingWithNoLayoutUp(TestAppLayoutsKeepTheFocusOnItsDisplay):
+	"""The focus on the Focus 80, kept: nothing is up until spreading gives the layout rows."""
+
+	def setUp(self):
+		super().setUp()
+		import api
+
+		CONFIG["focusSegment"] = 0
+		CONFIG["appLayouts"] = True
+		self.plugin.rebuildBuffer()
+		self.focus = focusIn(_RowsAppModule())
+		original = api.getFocusObject
+		api.getFocusObject = lambda: self.focus
+		self.addCleanup(setattr, api, "getFocusObject", original)
+		self.plugin.event_gainFocus(self.focus, lambda: None)
+		callLaterQueue.fire()
+		self.assertFalse(self.plugin.appLayouts.isUp)
+
+	def assertOnTheMonarch(self):
+		self.assertTrue(self.plugin.appLayouts.isUp)
+		self.assertEqual(self.container.focusSegment.rect, SegmentRect(1, 0, MONARCH_ROWS, MONARCH_COLS))
+		self.assertEqual(self.container.segmentForKey("appLayout.1").rect, SegmentRect(0, 0, 1, 80))
+
+	def test_theCommandBringsItUp(self):
+		self.plugin.script_toggleAppLayoutSpread(None)
+		callLaterQueue.fire()
+		self.assertOnTheMonarch()
+
+	def test_aSettingChangedElsewhereBringsItUp(self):
+		CONFIG["appLayoutSpread"] = True
+		self.plugin.rebuildBuffer()
+		callAfterQueue.flush()
+		callLaterQueue.fire()
+		self.assertOnTheMonarch()
+
+	def test_messagesStayOnTheDisplayHoldingTheFocus(self):
+		"""The focus segment went on the Monarch; the reader put the focus on the Focus 80."""
+		self.plugin.script_toggleAppLayoutSpread(None)
+		callLaterQueue.fire()
+		self.assertOnTheMonarch()
+		self.assertEqual(self.plugin._messageBuffer.rect, SegmentRect(0, 0, 1, 80))
+
+	def test_theFlowFillsTheMonarch(self):
+		"""The flow could not claim the Focus 80 holding the focus; the layout gives it the Monarch."""
+		CONFIG["flowEnabled"] = True
+		self.plugin.rebuildBuffer()
+		self.assertIsNone(self.plugin.flowBand)
+		self.plugin.script_toggleAppLayoutSpread(None)
+		callLaterQueue.fire()
+		self.assertOnTheMonarch()
+		band = self.plugin.flowBand
+		self.assertIsNotNone(band)
+		self.assertIs(band.segment(), self.container.focusSegment)
+		self.plugin.script_toggleAppLayoutSpread(None)
+		callLaterQueue.fire()
+		self.assertFalse(self.plugin.appLayouts.isUp)
+		self.assertIsNone(self.plugin.flowBand)
+
+	def test_withoutALayoutMessagesFollowTheFocus(self):
+		self.assertEqual(self.plugin._messageBuffer.rect, self.container.focusSegment.rect)
 
 
 class TestSpreadingAppLayouts(TestAppLayoutsKeepTheFocusOnItsDisplay):

@@ -132,6 +132,25 @@ def segmentsForDevice(rects, device: DeviceInfo) -> list[int]:
 	return [index for index, rect in enumerate(rects) if rectContains(live, rect)]
 
 
+def isOnSameDisplay(first, second, devices: list[DeviceInfo]) -> bool:
+	""":return: whether two rectangles start on the same physical display, judged by their first
+	rows. True with no devices, where the whole display is one."""
+
+	def deviceAt(row: int) -> int | None:
+		return next(
+			(
+				index
+				for index, device in enumerate(devices)
+				if device.rowStart <= row < device.rowStart + device.numRows
+			),
+			None,
+		)
+
+	if not devices:
+		return True
+	return deviceAt(first.row) == deviceAt(second.row)
+
+
 def resolveDisplaySegment(
 	rects,
 	devices: list[DeviceInfo],

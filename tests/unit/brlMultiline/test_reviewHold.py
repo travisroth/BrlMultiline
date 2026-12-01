@@ -95,14 +95,13 @@ class TestStartingAndEndingTheHold(HoldCleared):
 		patches_ = [
 			mock.patch.object(reviewHold.flowCursor, "reviewObject", return_value=self.terminal),
 			mock.patch.object(reviewHold, "isTerminal", side_effect=lambda obj: obj is self.terminal),
-			mock.patch.object(reviewHold, "_isFlowing", return_value=True),
 			mock.patch.object(reviewHold.flowCursor, "isReviewing", return_value=True),
 		]
 		for patch in patches_:
 			patch.start()
 			self.addCleanup(patch.stop)
 
-	def test_aReviewMoveInATerminalTheBandShowsHolds(self):
+	def test_aReviewMoveInATerminalHolds(self):
 		reviewHold.noteReaderReviewMove(None)
 		self.assertTrue(reviewHold.isHolding(self.terminal))
 
@@ -112,30 +111,12 @@ class TestStartingAndEndingTheHold(HoldCleared):
 			reviewHold.noteReaderReviewMove(None)
 		self.assertIsNone(reviewHold.held())
 
-	def test_aTerminalTheBandIsNotShowingIsNotHeld(self):
-		with mock.patch.object(reviewHold, "_isFlowing", return_value=False):
-			reviewHold.noteReaderReviewMove(None)
-		self.assertIsNone(reviewHold.held())
-
-	def test_theTerminalsLayoutHoldsWithoutAFlow(self):
-		"""The focus on a Focus 80 beside a Monarch: the layout's focus segment is one row, with
-		NVDA's own review line and no flow, and the hold is wanted there all the same."""
-		with (
-			mock.patch.object(reviewHold, "_isFlowing", return_value=False),
-			mock.patch.object(reviewHold, "_isTerminalLayoutUp", return_value=True),
-			mock.patch.object(reviewHold.api, "getFocusObject", return_value=self.terminal),
-		):
+	def test_aTerminalHoldsWithoutTheFlowOrTheLayout(self):
+		"""A one row display, alone or with the layout kept off the others: NVDA's own review line
+		shows the terminal, and the hold is wanted there all the same."""
+		with mock.patch("brlMultiline.getPlugin", return_value=None, create=True):
 			reviewHold.noteReaderReviewMove(None)
 		self.assertTrue(reviewHold.isHolding(self.terminal))
-
-	def test_theLayoutForAnotherFocusDoesNotHold(self):
-		with (
-			mock.patch.object(reviewHold, "_isFlowing", return_value=False),
-			mock.patch.object(reviewHold, "_isTerminalLayoutUp", return_value=True),
-			mock.patch.object(reviewHold.api, "getFocusObject", return_value=object()),
-		):
-			reviewHold.noteReaderReviewMove(None)
-		self.assertIsNone(reviewHold.held())
 
 	def test_aReviewMoveLeftOnAFocusTetherDoesNotHold(self):
 		reviewHold.noteReaderReviewMove(None)
@@ -202,7 +183,6 @@ class TestTypingWhileTheInputLineIsApart(HoldCleared):
 		patches_ = [
 			mock.patch.object(reviewHold.flowCursor, "reviewObject", return_value=self.terminal),
 			mock.patch.object(reviewHold, "isTerminal", side_effect=lambda obj: obj is self.terminal),
-			mock.patch.object(reviewHold, "_isFlowing", return_value=True),
 			mock.patch.object(reviewHold.flowCursor, "isReviewing", return_value=True),
 			mock.patch.object(reviewHold.api, "getFocusObject", return_value=self.terminal),
 			mock.patch("brlMultiline.getPlugin", return_value=plugin, create=True),
@@ -245,6 +225,24 @@ class TestTypingWhileTheInputLineIsApart(HoldCleared):
 	def test_typingInAnotherPaneEndsTheHold(self):
 		with mock.patch.object(reviewHold.api, "getFocusObject", return_value=object()):
 			self.assertFalse(self.press(keyFor(None)))
+
+	def tetheredByHand(self, byHand):
+		self.host.isUp = False
+		handler = types.SimpleNamespace(shouldAutoTether=not byHand)
+		patch = mock.patch("braille.handler", handler, create=True)
+		patch.start()
+		self.addCleanup(patch.stop)
+
+	def test_typingKeepsTheHoldUnderAReviewTetherSetByHand(self):
+		"""A one row display with no layout: the reader chose review, so typing keeps their place."""
+		self.tetheredByHand(True)
+		self.assertTrue(self.press(keyFor(None)))
+		self.assertTrue(self.press(keyFor("script_caret_backspaceCharacter", "backspace")))
+		self.assertFalse(self.press(keyFor("script_flush_queuedChars", "enter")))
+
+	def test_typingEndsTheHoldUnderAnAutomaticTether(self):
+		self.tetheredByHand(False)
+		self.assertFalse(self.press(keyFor(None)))
 
 
 class TestRecognisingTerminals(unittest.TestCase):

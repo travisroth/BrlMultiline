@@ -48,6 +48,7 @@ from .flow import (
 	RowKind,
 	assembleCells,
 	cellSource,
+	isSameBlock,
 )
 from .panels import PanelOwner
 
@@ -1116,7 +1117,7 @@ class FlowController(PanelOwner):
 		except LookupError:
 			return None
 		for position, row in enumerate(visible):
-			if row.kind is RowKind.CONTENT and row.blockId == self.activeBlockId:
+			if row.kind is RowKind.CONTENT and isSameBlock(row.blockId, self.activeBlockId):
 				return max(0, position - row.rowIndex), max(0, row.rowIndex - position)
 		return None
 
@@ -2853,7 +2854,7 @@ class FlowController(PanelOwner):
 				continue
 			if source[0] is not lastId:
 				lastId = source[0]
-				isActive = lastId is active or lastId == active
+				isActive = isSameBlock(lastId, active)
 			if isActive:
 				return position + self.pinnedCells
 		return None

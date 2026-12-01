@@ -64,6 +64,7 @@ from .devices import (
 	DeviceInfo,
 	configuredMembers,
 	deviceMap,
+	isOnSameDisplay,
 	locateSegment,
 	resolveDisplaySegment,
 	segmentsForDevice,
@@ -911,7 +912,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					f"BrlMultiline: no segment {number} for messages in this layout; "
 					"using the segment that follows the focus",
 				)
-		return container.focusSegment.rect
+		rect = container.focusSegment.rect
+		configured = self.configuredFocusRect()
+		if configured is not None and not isOnSameDisplay(rect, configured, deviceMap()):
+			# An app layout put the focus segment on another display, as a terminal's band goes
+			# on a Monarch beside a Focus 80 holding the focus. Messages stay where the reader
+			# put the focus.
+			return configured
+		return rect
 
 	def _installMessageBuffer(self, handler, container: DisplayContainer) -> None:
 		"""Put messages in a segment rather than across the whole display.

@@ -10,15 +10,16 @@ automatic tether back to focus and, with "review cursor follows system caret" on
 review cursor to the caret. So a reader reviewing output loses their place once a line. The hold
 stops both while the reader is reading:
 
-1. A review move the reader makes under a review tether, in a terminal the flow band is showing,
-   or under the terminal's layout, starts it: a review command, a pan, a routing press.
-   `noteReaderReviewMove` hears these from `handleReviewMove`.
+1. A review move the reader makes in a terminal under a review tether starts it: a review
+   command, a pan, a routing press. `noteReaderReviewMove` hears these from `handleReviewMove`.
+   Whether the flow band, the terminal's layout or NVDA's own line shows the terminal makes no
+   difference, so a one row display has the hold too.
 2. While it holds, `patches` keeps a caret move in the held terminal from changing the tether or
    moving the review cursor. See `isHolding`.
 3. Any gesture that is not reading ends it, so typing, or any other command, gives NVDA its caret
    back. `keepsTheHold` says which are reading. A change of tether to focus ends it too. Where the
-   terminal's layout shows the input line apart from the band, typing keeps it, and Enter ends
-   it; see `keepsTheHoldWhileTyping`.
+   terminal's layout shows the input line apart from the band, or the reader tethered braille to
+   review themselves, typing keeps it, and Enter ends it; see `keepsTheHoldWhileTyping`.
 
 The hold is a braille one: under a focus tether NVDA's own behaviour stands.
 
@@ -94,7 +95,7 @@ def end() -> None:
 
 
 def noteReaderReviewMove(handler) -> None:
-	"""Answer a review move the reader made, holding their place if it is in a terminal the band shows.
+	"""Answer a review move the reader made, holding their place if it is in a terminal.
 
 	A move anywhere else, or one that left braille tethered to focus, ends the hold.
 
@@ -102,7 +103,7 @@ def noteReaderReviewMove(handler) -> None:
 	"""
 	global _held
 	obj = flowCursor.reviewObject() if flowCursor.isReviewing(handler) else None
-	if obj is not None and isTerminal(obj) and (_isFlowing(obj) or _isLaidOut(obj)):
+	if obj is not None and isTerminal(obj):
 		if _held is not None and not isHolding(obj):
 			end()
 		if _held is None:
@@ -130,39 +131,6 @@ def isTerminal(obj) -> bool:
 
 		return getattr(obj, "role", None) == controlTypes.Role.TERMINAL
 	except Exception:
-		return False
-
-
-def _isFlowing(obj) -> bool:
-	""":return: whether the flow band is showing this object."""
-	from . import getPlugin
-
-	plugin = getPlugin()
-	band = getattr(plugin, "flowBand", None) if plugin is not None else None
-	control = getattr(band, "controller", None)
-	source = getattr(control, "source", None)
-	if source is None:
-		return False
-	read = getattr(source, "obj", None)
-	if read is obj:
-		return True
-	try:
-		return bool(read == obj)
-	except Exception:
-		return False
-
-
-def _isLaidOut(obj) -> bool:
-	""":return: whether the terminal's layout is up for this terminal, the focus. Its focus segment
-	may have no flow, as on a one row display beside a Monarch, where it shows NVDA's own review
-	line, and the hold is wanted there all the same."""
-	try:
-		if not _isTerminalLayoutUp():
-			return False
-		focus = api.getFocusObject()
-		return focus is obj or bool(focus == obj)
-	except Exception:
-		log.debugWarning("BrlMultiline: could not tell whether the terminal's layout is up", exc_info=True)
 		return False
 
 
@@ -196,15 +164,16 @@ def keepsTheHold(gesture) -> bool:
 
 
 def keepsTheHoldWhileTyping(gesture) -> bool:
-	"""Whether a gesture is typing a command where the hold stays on for it: the terminal's layout is
-	up, showing the input line in a row of its own, and the focus is the terminal held. The reader
-	can then read output in the band while typing, such as a path to type back in. Enter ends the
+	"""Whether a gesture is typing a command where the hold stays on for it, in the terminal held,
+	the focus: where the terminal's layout is up, showing the input line in a row of its own, or
+	where the reader tethered braille to review themselves rather than NVDA doing it automatically.
+	The reader can then read output while typing, such as a path to type back in. Enter ends the
 	hold, so the new command's output is followed. See docs/design/terminal-plan.md, "How phase 5
-	is built".
+	is built" and "The layout with the focus on a Focus 80".
 
 	:param gesture: the gesture NVDA is about to execute.
 	"""
-	if terminalMarks.isSubmission(gesture) or not _isTypingApart():
+	if terminalMarks.isSubmission(gesture) or not _shouldHoldWhileTyping():
 		return False
 	try:
 		script = gesture.script
@@ -219,14 +188,25 @@ def keepsTheHoldWhileTyping(gesture) -> bool:
 	return name in TYPING_SCRIPTS or name.startswith(TYPING_PREFIXES)
 
 
-def _isTypingApart() -> bool:
-	""":return: whether the terminal's layout is up and the focus is the terminal held; False where
-	that cannot be told, so the hold ends as it does without the layout."""
+def _shouldHoldWhileTyping() -> bool:
+	""":return: whether the focus is the terminal held and either the terminal's layout is up or
+	braille is tethered to review by the reader; False where that cannot be told, so the hold
+	ends as it does in NVDA alone."""
 	try:
-		return _isTerminalLayoutUp() and isHolding(api.getFocusObject())
+		if not isHolding(api.getFocusObject()):
+			return False
+		return _isTerminalLayoutUp() or _isTetheredToReviewByHand()
 	except Exception:
 		log.debugWarning("BrlMultiline: could not tell whether the terminal's layout is up", exc_info=True)
 		return False
+
+
+def _isTetheredToReviewByHand() -> bool:
+	""":return: whether braille is tethered to review as the reader's setting, not automatically."""
+	import braille
+
+	handler = getattr(braille, "handler", None)
+	return flowCursor.isReviewing(handler) and not getattr(handler, "shouldAutoTether", True)
 
 
 def decideExecuteGesture(gesture) -> bool:

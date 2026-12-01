@@ -100,6 +100,7 @@ return {
    the caret's line. While the flow follows the caret it then ends on the row above it, as the
    screen does above an input line, so the line is not shown twice. Reading at the review
    cursor is unchanged. A terminal's layout sets it.
+6. **`needsRows`**, optional on the focus segment, says it is no use on one row. See decision 11.
 
 `display` carries `rows` and `columns`, in the spirit of `braille.handler.displayDimensions`,
 but counting only the free area: the rows not holding a pin on a multi row display, and the
@@ -296,6 +297,22 @@ What milestones 2 to 4 settled that the design above left open.
    is focused and, after `CARET_SETTLE_MS` so the application's own placing on focus comes first,
    its caret or browse mode cursor is put where the reader pressed. Two presses, as the layout
    overview has, was considered and not chosen. The focus segment routes as it always has.
+11. **Keeping means keeping, on one row too, and a focus segment may need rows.** Found on
+   hardware with a terminal, the focus on a Focus 80 beside a Monarch. Decision 6 split a layout
+   whenever the focus display had one row, so with spreading off the input line still went on
+   the Monarch, where the reader wanted their own arrangement. Spreading, decision 7, came after
+   decision 6 and never took that case over; now it does. Kept, the layout goes on the focus
+   display whatever its rows, the app module is told one row, and one that needs rows returns
+   None. Spread with the focus on one row, the focus segment still takes that row, which is
+   right for Outlook's message list showing the selected message while its reading pane flows
+   on the Monarch. A terminal's band on one row is NVDA's own line, and its input line on the
+   Monarch is backwards, so the focus segment may say `"needsRows": True`: then, where the
+   focus display has one row and the other has more, the two trade places. The app module
+   decides, not BrlMultiline, since Outlook's list and a terminal's band both ask for the flow
+   and want opposite things. A reader setting per profile was considered: a terminal always
+   wants the trade and a list never does, so the setting would only repeat the app module. The
+   reader's configured focus rectangle still says which display holds the focus, so the layout
+   is placed the same way each time, and the focus returns to the Focus 80 when it goes.
 
 ## Review of ca7f5fc
 

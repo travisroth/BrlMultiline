@@ -178,7 +178,8 @@ def sameShape(first: AppLayout, second: AppLayout) -> bool:
 
 	def shape(layout: AppLayout) -> list:
 		return [
-			(segment.isFocus, segment.size, segment.flow, segment.caretApart) for segment in layout.segments
+			(segment.isFocus, segment.size, segment.flow, segment.caretApart, segment.needsRows)
+			for segment in layout.segments
 		]
 
 	return shape(first) == shape(second)
@@ -191,6 +192,8 @@ class AppLayoutHost:
 		self.plugin = plugin
 		self.shown: Shown | None = None
 		self._pending: tuple | None = None
+		self._unshownRoom: tuple | None = None
+		"""With no layout up, the spreading and focus rectangle the last rebuild had. See `onRebuilt`."""
 		"""What the focus asked for, once it settles: (whether there is a layout, the focus, its
 		app module). Only the intent is kept. The room and the layout itself are worked out
 		again when it settles, since a pin, a claim or a setting may have changed meanwhile."""
@@ -430,7 +433,14 @@ class AppLayoutHost:
 		"""
 		shown = self.shown
 		if shown is None:
+			# Kept on a one row focus display, a terminal offers nothing, and spread or moved to
+			# another display it does: asked again when either changes.
+			room = (bmConfig.shouldSpreadAppLayouts(), self.plugin.configuredFocusRect())
+			if self._unshownRoom is not None and room != self._unshownRoom:
+				wx.CallAfter(self.placeAgain)
+			self._unshownRoom = room
 			return
+		self._unshownRoom = None
 		if not any(panel is shown.panel for panel in self.plugin.activePanels):
 			log.debug(f"BrlMultiline: app layout {shown.layout.name!r} was dropped by a rebuild")
 			self._stopMonitors()
@@ -455,11 +465,15 @@ class AppLayoutHost:
 		"""Place the layout up again from where the focus is, as when spreading is turned over.
 
 		Asked afresh rather than moved, because the app module is told a different area when
-		the layout is spread, and may want to arrange it differently.
+		the layout is spread, and may want to arrange it differently. With none up, the focus is
+		asked as on a focus change, since the room it is offered may now be enough.
 		"""
-		if self.shown is None or self.plugin.isTerminated:
+		if self.plugin.isTerminated:
 			return
 		self._cancelPending()
+		if self.shown is None:
+			self.followFocus(api.getFocusObject())
+			return
 		self._placeFor(api.getFocusObject(), self.shown.appModule)
 
 	def terminate(self) -> None:

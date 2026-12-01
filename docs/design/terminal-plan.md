@@ -748,6 +748,45 @@ A review of 5161278 and b006d68 found five things, each now fixed and tested.
    Windows Terminal's `TerminalTextOutput` notifications now do; the others still let a waiting
    Enter settle, and NVDA's own handling of them is unchanged.
 
+## The layout with the focus on a Focus 80
+
+Found on the Monarch and Focus 80 together, with the focus on the Focus 80. Whatever the reader's
+spreading setting, the band took the Focus 80 as one row of NVDA's own review line and the input
+line went on the Monarch. Three changes, each tested:
+
+1. **Kept means on the Focus 80 alone.** With spreading off, the layout stays on the focus display
+   even when it is one row, and the terminal's layout, which needs rows for a band and an input
+   line, is not offered there. The Monarch keeps the reader's own arrangement. See
+   app-layouts-plan.md, decision 11.
+2. **Spread, the band takes the Monarch.** The band says `"needsRows": True`, so spread with the
+   focus on the Focus 80, the band goes on the Monarch and the input line on the Focus 80: the
+   arrangement the reader liked with the focus on the Monarch.
+3. **The hold in any reviewed terminal.** With the layout kept off the Monarch, neither the flow
+   nor the layout shows the terminal, and the hold on the Focus 80 was wanted all the same. A
+   review move in a terminal under a review tether now starts it wherever the terminal is shown,
+   so a single-line display has it too. NVDA's command to change the tether is how a reader on
+   such a display chooses it.
+4. **Typing under a review tether set by hand.** Tried on the Focus 80 with the layout kept: the
+   hold started, and the first letter typed ended it, since typing kept it only where the
+   layout shows the input line apart. With braille tethered to review as the reader's setting,
+   not NVDA's automatic tether, typing now keeps it too and Enter ends it. Under the automatic
+   tether, typing still gives the display back, as NVDA does.
+5. **Turning spreading over with nothing up.** Kept on the Focus 80, the terminal offers no
+   layout, and the command only placed a layout already up, so spreading showed nothing until
+   the focus moved. `placeAgain` now asks the focus afresh when nothing is up, and a rebuild
+   that changes spreading or the focus display does the same.
+6. **Messages on the display holding the focus.** Spread with the focus on the Focus 80, the
+   band is the focus segment and is on the Monarch, so flash messages following the focus went
+   there. The reader put the focus on the Focus 80, so with messages following the focus they
+   now go to the reader's focus rectangle wherever a layout has put the focus segment on
+   another display (`_messageRect`, by `devices.isOnSameDisplay`).
+7. **The flow on the Monarch from the start.** Spread with the focus on the Focus 80, the band on
+   the Monarch showed one line until the focus had been on the Monarch once. The flow band is
+   claimed on the display holding the focus, and a one row display refuses it, so no flow was
+   running when the layout came to host it. `FlowBand.start` now claims the rows of the layout's
+   flow segment where the focus display has too few, and the band moves back, and is refused,
+   when the layout goes.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already

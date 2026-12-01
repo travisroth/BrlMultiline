@@ -107,6 +107,8 @@ class TestReadingTheAnswer(unittest.TestCase):
 			"size True": layout({"size": True, "show": object()}, {"show": FOCUS}),
 			"flow not a bool": layout({"show": FOCUS, "flow": 1}),
 			"flow on an object": layout({"size": 2, "show": object(), "flow": True}, {"show": FOCUS}),
+			"needsRows not a bool": layout({"show": FOCUS, "needsRows": 1}),
+			"needsRows on an object": layout({"size": 2, "show": object(), "needsRows": True}, {"show": FOCUS}),
 		}
 		for case, raw in cases.items():
 			with self.subTest(case=case):
@@ -405,7 +407,9 @@ class TestPlacingAcrossDisplays(unittest.TestCase):
 
 
 class TestTheFocusStaysOnItsDisplay(unittest.TestCase):
-	"""The display the reader put the focus on keeps it, whichever way the displays are stacked."""
+	"""The display the reader put the focus on keeps it, whichever way the displays are stacked.
+
+	Spread where a one row display holds the focus, since kept the layout stays on that row."""
 
 	area = SegmentRect(0, 0, MONARCH_ROWS + 1, FOCUS_COLS)
 	focusOnTop = SegmentRect(0, 0, 1, FOCUS_COLS)
@@ -419,13 +423,13 @@ class TestTheFocusStaysOnItsDisplay(unittest.TestCase):
 	def test_aFocus80OnTopKeepsTheFocus(self):
 		"""The case that found this: the Focus 80 on top holding the focus. The history goes on
 		the Monarch below, though the layout lists it first."""
-		rects = placeSegments(self.chat(), self.area, FOCUS_ON_TOP, self.focusOnTop)
+		rects = placeSegments(self.chat(), self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True)
 		self.assertEqual(
 			rects, [SegmentRect(1, 0, MONARCH_ROWS, MONARCH_COLS), SegmentRect(0, 0, 1, FOCUS_COLS)],
 		)
 
 	def test_theSameWithTheDisplaysTheOtherWayUp(self):
-		rects = placeSegments(self.chat(), self.area, COMBINED, self.focusBelow)
+		rects = placeSegments(self.chat(), self.area, COMBINED, self.focusBelow, spread=True)
 		self.assertEqual(
 			rects,
 			[SegmentRect(0, 0, MONARCH_ROWS, MONARCH_COLS), SegmentRect(MONARCH_ROWS, 0, 1, FOCUS_COLS)],
@@ -433,7 +437,7 @@ class TestTheFocusStaysOnItsDisplay(unittest.TestCase):
 
 	def test_theFocusTakesItsWholeRowWhateverItAskedFor(self):
 		"""It asked for two rows of a display it could not see had one."""
-		rects = placeSegments(self.chat(focusRows=2), self.area, FOCUS_ON_TOP, self.focusOnTop)
+		rects = placeSegments(self.chat(focusRows=2), self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True)
 		self.assertEqual(rects[1].numRows, 1)
 		self.assertEqual(rects[1].numCols, FOCUS_COLS)
 
@@ -452,24 +456,24 @@ class TestTheFocusStaysOnItsDisplay(unittest.TestCase):
 
 	def test_theAppModuleIsToldBothWhenTheFocusDisplayIsOneRow(self):
 		self.assertEqual(
-			displayArea(self.area, FOCUS_ON_TOP, self.focusOnTop),
+			displayArea(self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True),
 			DisplayArea(rows=MONARCH_ROWS + 1, columns=MONARCH_COLS),
 		)
 
 	def test_theClaimCoversBothDisplays(self):
-		rects = placeSegments(self.chat(), self.area, FOCUS_ON_TOP, self.focusOnTop)
+		rects = placeSegments(self.chat(), self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True)
 		self.assertEqual(claimFor(self.area, rects), self.area)
 
 	def test_theOthersShareTheOtherDisplayInTheirOrder(self):
 		read = parseLayout(
 			layout({"size": 3, "show": object()}, {"show": object()}, {"size": 1, "show": FOCUS}),
 		)
-		rects = placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop)
+		rects = placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True)
 		self.assertEqual(rows(rects), [(1, 3), (4, 7), (0, 1)])
 
 	def test_withTheFocusUnsizedTheLastOtherTakesWhatIsLeft(self):
 		read = parseLayout(layout({"size": 4, "show": object()}, {"show": FOCUS}))
-		rects = placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop)
+		rects = placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True)
 		self.assertEqual(rows(rects), [(1, MONARCH_ROWS), (0, 1)])
 
 	def test_othersTooBigForTheOtherDisplayAreRefused(self):
@@ -482,24 +486,24 @@ class TestTheFocusStaysOnItsDisplay(unittest.TestCase):
 			),
 		)
 		with self.assertRaises(LayoutError):
-			placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop)
+			placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True)
 
 	def test_withTheFocusUnsizedTheLastOtherShrinksToFit(self):
 		"""Sized for eleven rows, placed in ten: the last of the others gives up the difference."""
 		read = parseLayout(
 			layout({"size": 6, "show": object()}, {"size": 6, "show": object()}, {"show": FOCUS}),
 		)
-		rects = placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop)
+		rects = placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True)
 		self.assertEqual(rows(rects), [(1, 6), (7, 4), (0, 1)])
 
 	def test_aLayoutOfOnlyTheFocus(self):
 		read = parseLayout(layout({"show": FOCUS}))
-		self.assertEqual(placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop), [self.focusOnTop])
+		self.assertEqual(placeSegments(read, self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True), [self.focusOnTop])
 
 	def test_theTallestOtherDisplayIsChosen(self):
 		bands = [Band(0, 1, FOCUS_COLS), Band(1, 4, 40), Band(5, MONARCH_ROWS, MONARCH_COLS)]
 		area = SegmentRect(0, 0, 1 + 4 + MONARCH_ROWS, FOCUS_COLS)
-		rects = placeSegments(self.chat(), area, bands, SegmentRect(0, 0, 1, FOCUS_COLS))
+		rects = placeSegments(self.chat(), area, bands, SegmentRect(0, 0, 1, FOCUS_COLS), spread=True)
 		self.assertEqual(rects[0], SegmentRect(5, 0, MONARCH_ROWS, MONARCH_COLS))
 
 	def test_oneDisplayIsUnchanged(self):
@@ -538,12 +542,42 @@ class TestSpreadingAcrossDisplays(unittest.TestCase):
 		rects = placeSegments(self.chat(), self.area, COMBINED, self.onTheMonarch)
 		self.assertEqual(rows(rects), [(0, 8), (8, 2)])
 
-	def test_aFocus80HoldingTheFocusIsTheSameEitherWay(self):
+	def test_aFocus80HoldingTheFocusKeepsTheLayoutOnItsRow(self):
+		"""Kept, the Monarch keeps the reader's own arrangement, as it does with the focus on it."""
 		focus = SegmentRect(MONARCH_ROWS, 0, 1, FOCUS_COLS)
-		self.assertEqual(
-			placeSegments(self.chat(), self.area, COMBINED, focus, spread=True),
-			placeSegments(self.chat(), self.area, COMBINED, focus),
-		)
+		read = parseLayout(layout({"show": object()}, {"size": 1, "show": FOCUS}))
+		rects = placeSegments(read, self.area, COMBINED, focus)
+		self.assertTrue(all(rect.row == MONARCH_ROWS and rect.numRows == 1 for rect in rects))
+		self.assertEqual(claimFor(self.area, rects), SegmentRect(MONARCH_ROWS, 0, 1, FOCUS_COLS))
+
+	def test_aFocus80HoldingTheFocusIsToldOneRow(self):
+		"""So a layout that needs rows, as a terminal's does, is not offered."""
+		focus = SegmentRect(MONARCH_ROWS, 0, 1, FOCUS_COLS)
+		self.assertEqual(displayArea(self.area, COMBINED, focus), DisplayArea(rows=1, columns=FOCUS_COLS))
+
+	def test_aFocus80HoldingTheFocusSpreads(self):
+		focus = SegmentRect(MONARCH_ROWS, 0, 1, FOCUS_COLS)
+		rects = placeSegments(self.chat(), self.area, COMBINED, focus, spread=True)
+		self.assertEqual(rects, [SegmentRect(0, 0, MONARCH_ROWS, MONARCH_COLS), focus])
+
+	def test_aFocusNeedingRowsTakesTheMonarch(self):
+		"""A terminal's band over its input line: on the Focus 80 the band would be one row."""
+		focus = SegmentRect(MONARCH_ROWS, 0, 1, FOCUS_COLS)
+		read = parseLayout(layout({"show": FOCUS, "flow": True, "needsRows": True}, {"size": 2, "show": object()}))
+		rects = placeSegments(read, self.area, COMBINED, focus, spread=True)
+		self.assertEqual(rects, [SegmentRect(0, 0, MONARCH_ROWS, MONARCH_COLS), focus])
+
+	def test_aFocusNeedingRowsOnTheMonarchStaysThere(self):
+		read = parseLayout(layout({"show": FOCUS, "needsRows": True}, {"size": 2, "show": object()}))
+		rects = placeSegments(read, self.area, COMBINED, self.onTheMonarch, spread=True)
+		self.assertEqual(rects[0], SegmentRect(0, 0, MONARCH_ROWS, MONARCH_COLS))
+
+	def test_aFocusNeedingRowsBesideAnotherOneRowDisplayStays(self):
+		bands = [Band(0, 1, FOCUS_COLS), Band(1, 1, FOCUS_COLS)]
+		area = SegmentRect(0, 0, 2, FOCUS_COLS)
+		focus = SegmentRect(0, 0, 1, FOCUS_COLS)
+		read = parseLayout(layout({"show": FOCUS, "needsRows": True}, {"size": 1, "show": object()}))
+		self.assertEqual(placeSegments(read, area, bands, focus, spread=True)[0], focus)
 
 	def test_oneDisplayIsTheSameEitherWay(self):
 		area = SegmentRect(0, 0, MONARCH_ROWS, MONARCH_COLS)

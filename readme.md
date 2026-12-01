@@ -239,7 +239,9 @@ normally does. Segments are numbered from 0. Enter -1, the default, for the last
 
 **Segment that flash messages appear in.** Where NVDA's brief messages go, such as the time,
 a setting you just changed, or "selected." Enter -1, the default, to show them wherever the
-focus is. Choosing a specific segment is most useful with two displays combined, to keep
+focus is. With displays combined, that is the display you put the focus on, even when an
+application's layout shows its main part on another, as a terminal's output goes on a Monarch
+while the Focus 80 holds the focus. Choosing a specific segment is most useful with two displays combined, to keep
 messages off the display you are reading. While a message is up, the rest of the display goes on
 working: a pinned object or an application's layout keeps updating, and the panning keys of a
 display the message is not on pan that display. Only the panning keys of the display holding the
@@ -302,16 +304,20 @@ and more arrives below you, the last cell of that line shows dots 3, 6, 7 and 8.
 and 8 mark where the caret is on it, and it scrolls to keep the caret in view as you
 type.
 
-With several displays combined, the focus stays on the display you put it on. If that display
-has one row, such as a Focus 80, the rest of the layout goes on another display. If it has rows
-to spare, such as a Monarch, the whole layout stays on it and your other display keeps your own
-arrangement.
+With several displays combined, the focus stays on the display you put it on, and the whole
+layout stays on that display while your other displays keep your own arrangement. On a display of
+one row, such as a Focus 80, that means a layout that needs rows, such as a terminal's, is not
+offered there, and the Focus 80 shows braille as NVDA does. Spread app layouts, below, to use the
+other display too.
 
 **Spread app layouts across combined displays.** Off by default. When on, the display holding the
 focus shows only the focus, and the rest of the application's layout goes on another display,
 even when the focus display has rows to spare. With the focus on a Monarch in Teams, this puts the
-compose box on the Monarch and the chat history on a Focus 80. Set it in a configuration profile
-to choose for one application, or use the command below while you are in it.
+compose box on the Monarch and the chat history on a Focus 80. With the focus on the Focus 80, the
+focus stays on it and the rest goes on the Monarch, except where the application says the part
+that follows the focus needs rows: a terminal then puts its output on the Monarch and the line you
+are typing on the Focus 80, as it does with the focus on the Monarch. Set it in a configuration
+profile to choose for one application, or use the command below while you are in it.
 
 ## Reading as a flow
 
@@ -480,9 +486,11 @@ never moves while you are reading it.
   review the flow's rows show review exactly as NVDA does.
 - In a terminal, once you have moved the review cursor, panned or routed, output that keeps
   arriving no longer pulls the review cursor and the display back to the prompt, as it would in
-  NVDA alone. Your place is held while you use review, panning, routing and object navigation
+  NVDA alone. This holds on a single-line display too, whenever braille is tethered to review. Your place is held while you use review, panning, routing and object navigation
   keys, and ends with any other key, such as typing a command, whether on the keyboard or the
-  braille keyboard. Braille then returns to the prompt.
+  braille keyboard. Braille then returns to the prompt. If you tethered braille to review
+  yourself, with NVDA+Control+T, rather than leaving it automatic, typing keeps your place too,
+  so you can read a path while you type it, and Enter gives the display back to the prompt.
 - A control inside a page is still read as part of that page. When you type into it, the
   row you are on comes from the real edit control, so the caret and the new text stay current,
   while the label and the content after it still come from the page.
@@ -2023,6 +2031,10 @@ def brlMultilineLayout(self, focus, area):
 7. `"caretApart": True` on a focus segment that asks for the flow says another of your segments
    shows the caret's line. While the flow follows the caret, it then ends on the line above, as
    the screen does above an input line, rather than showing that line twice.
+8. `"needsRows": True` on the focus segment says it is no use on one row. Spread across displays
+   with the focus on a one-row display, it then takes the tallest other display and your other
+   segments take the focus display. Without it, the focus segment stays on the one row, which is
+   right for a message list that shows the selected message there.
 
 How it behaves once it is up:
 

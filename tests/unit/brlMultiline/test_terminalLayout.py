@@ -47,6 +47,8 @@ class TestTheLayout(unittest.TestCase):
 		self.assertEqual(inputLine.size, 1)
 		self.assertIs(inputLine.show().terminal, terminal)
 		self.assertTrue(band.caretApart)
+		# Spread with the focus on a Focus 80, the band takes the Monarch and the input line the Focus.
+		self.assertTrue(band.needsRows)
 
 	def test_tooFewRowsForABandAndAnInputLineIsNoLayout(self):
 		terminal = FakeTerminal([""], 0)

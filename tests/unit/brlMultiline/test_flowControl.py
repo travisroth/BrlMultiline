@@ -11,8 +11,10 @@ One cell per character, which is what the harness's regions produce, so a row of
 cells is eight characters and a test can say what it expects to feel.
 """
 
+import dataclasses
 import types
 import unittest
+from unittest import mock
 
 from ._stubs import (
 	CursorManagerRegion,
@@ -1037,6 +1039,21 @@ class TestAGrowingEdit(unittest.TestCase):
 		control = self.field("abc")
 		self.grow(control, "a" * 40)
 		self.assertIsNotNone(control.cursorCell())
+
+	def test_anIdThatCannotBeComparedHasNoCursor(self):
+		"""A closed terminal tab: its bookmarks raise when compared, and drawing must not."""
+
+		class Gone:
+			def __eq__(self, other):
+				raise OSError("The parameter is incorrect.")
+
+			__hash__ = None
+
+		control = self.field("abc")
+		region = control.regionFor(control.activeBlockId)
+		control.activeBlockId = dataclasses.replace(control.activeBlockId, bookmark=Gone())
+		with mock.patch.object(control, "regionFor", return_value=region):
+			self.assertIsNone(control.cursorCell())
 
 	def test_whatWasJustWrittenIsWhatIsShown(self):
 		# Five rows of field in a two row band: the last two, not the first two.

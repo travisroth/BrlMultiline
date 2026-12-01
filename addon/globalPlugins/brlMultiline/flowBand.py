@@ -229,6 +229,8 @@ class FlowBand(PanelOwner):
 		self.lastError = None
 		rect = self.bandRect()
 		if rect.numRows < MIN_BAND_ROWS:
+			rect = self._layoutFlowRect() or rect
+		if rect.numRows < MIN_BAND_ROWS:
 			# Before claiming, so that nothing is taken and given back. A one row display is
 			# one NVDA should be left to — see `MIN_BAND_ROWS`.
 			self.lastError = f"a flow needs {MIN_BAND_ROWS} rows and this display has {rect.numRows}"
@@ -271,6 +273,20 @@ class FlowBand(PanelOwner):
 			rect = SegmentRect(row=rect.row, col=rect.col, numRows=rows, numCols=rect.numCols)
 		room = getattr(self.plugin, "roomForFlow", None)
 		return room(rect) if room is not None else rect
+
+	def _layoutFlowRect(self) -> SegmentRect | None:
+		""":return: the rows of the app layout's segment the flow draws in, or None without one.
+
+		Claimed instead of a one row focus display, as when a terminal's band goes on a Monarch
+		beside a Focus 80 holding the focus, so the flow is running when the layout hosts it.
+		Moved again when the layout goes; see `GlobalPlugin._flowBandMoved`.
+		"""
+		appLayouts = getattr(self.plugin, "appLayouts", None)
+		key = appLayouts.flowSegmentKey() if appLayouts is not None else None
+		container = getattr(self.plugin, "container", None)
+		if key is None or container is None or not container.hasKey(key):
+			return None
+		return container.segmentForKey(key).rect
 
 	def _displayName(self, devices: "list[DeviceInfo]", numCols: int) -> str:
 		""":return: the driver name of the display this band belongs on.

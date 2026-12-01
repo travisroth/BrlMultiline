@@ -49,7 +49,7 @@ def layoutFor(terminal, display) -> dict | None:
 	return {
 		"name": LAYOUT_NAME,
 		"segments": [
-			{"show": "focus", "flow": True, "caretApart": True},
+			{"show": "focus", "flow": True, "caretApart": True, "needsRows": True},
 			# Asked again, so a layout the host keeps for another pane shows that pane's line.
 			{"size": rows, "show": lambda: line},
 		],

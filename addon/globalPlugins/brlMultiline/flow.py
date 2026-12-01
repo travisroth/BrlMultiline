@@ -420,6 +420,23 @@ def findByIdentityFirst(keys: Sequence, key) -> "int | None":
 	return None
 
 
+def isSameBlock(first, second) -> bool:
+	""":return: whether two block ids name the same block, by identity first. See
+	`findByIdentityFirst`.
+
+	False when the comparison fails, as it does once the document has gone, such as a closed
+	terminal tab: an id that cannot be compared names nothing that can be drawn.
+	"""
+	if first is second:
+		return True
+	try:
+		return bool(first == second)
+	except CallCancelled:
+		raise
+	except Exception:
+		return False
+
+
 class ByIdentity:
 	"""A small store keyed by things that compare but cannot be hashed.
 
@@ -764,19 +781,15 @@ class FlowWindow:
 	def _stopRow(self, visible: Sequence[StreamRow]) -> int | None:
 		""":return: the index of the first row of the `stopAt` block among `visible`, or None.
 
-		None too when a comparison fails, as it does once the document has gone, such as a closed
-		terminal tab: drawing every row is better than drawing none.
+		None too when the ids cannot be compared; see `isSameBlock`.
 		"""
 		if self.stopAt is None:
 			return None
 		content = [(index, row.blockId) for index, row in enumerate(visible) if row.kind is RowKind.CONTENT]
-		try:
-			found = findByIdentityFirst([blockId for _, blockId in content], self.stopAt)
-		except CallCancelled:
-			raise
-		except Exception:
-			return None
-		return None if found is None else content[found][0]
+		for index, blockId in content:
+			if blockId is self.stopAt:
+				return index
+		return next((index for index, blockId in content if isSameBlock(blockId, self.stopAt)), None)
 
 	# Where the window is.
 

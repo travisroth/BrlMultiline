@@ -122,6 +122,11 @@ class LayoutSegment:
 	the flow follows the caret it ends on the row above it, as the screen does above an input
 	line. Reading at the review cursor is not changed."""
 
+	needsRows: bool = False
+	"""For the focus segment only: it is no use on one row. Split across displays with the focus
+	on a one row display, it takes the tallest other display and the rest take the focus display.
+	See L{placeSegments}."""
+
 	@property
 	def isFocus(self) -> bool:
 		return isinstance(self.show, str) and self.show == FOCUS
@@ -211,7 +216,12 @@ def _parseSegment(layoutName: str, index: int, raw: Any) -> LayoutSegment:
 		raise LayoutError(f"{where} has caretApart {caretApart!r}; it is True or False")
 	if caretApart and not flow:
 		raise LayoutError(f"{where} has caretApart; only a segment asking for the flow may")
-	return LayoutSegment(show=show, size=size, flow=flow, caretApart=caretApart)
+	needsRows = raw.get("needsRows", False)
+	if not isinstance(needsRows, bool):
+		raise LayoutError(f"{where} has needsRows {needsRows!r}; it is True or False")
+	if needsRows and not (isinstance(show, str) and show == FOCUS):
+		raise LayoutError(f"{where} has needsRows; only the segment showing {FOCUS!r} may")
+	return LayoutSegment(show=show, size=size, flow=flow, caretApart=caretApart, needsRows=needsRows)
 
 
 def freeArea(
@@ -367,13 +377,13 @@ def planFor(
 	The focus stays on the display the reader put it on; stacking order decides nothing.
 
 	1. An area on one display is used as it is.
-	2. When the focus display has more than one row, the whole layout goes on it, placed as on
-	   a single display, and the other displays keep the reader's own arrangement. This is
-	   *keeping* the layout on the focus display, the default.
-	3. When the focus display is one row, such as a Focus 80 beside a Monarch, or the reader
-	   has asked for layouts to be *spread*, the layout is split: the focus segment takes the
-	   whole focus display and every other segment goes on the tallest of the other displays.
-	   A third display is left alone, unless it lies between those two.
+	2. Unless the reader has asked for layouts to be *spread*, the whole layout goes on the
+	   focus display, placed as on a single display, and the other displays keep the reader's
+	   own arrangement. This is *keeping* the layout on the focus display, the default, and
+	   holds for a one row focus display such as a Focus 80 beside a Monarch too.
+	3. Spread, the layout is split: the focus segment takes the whole focus display and every
+	   other segment goes on the tallest of the other displays. A third display is left alone,
+	   unless it lies between those two.
 
 	Spreading is the reader's choice, per display and per profile. See
 	`bmConfig.shouldSpreadAppLayouts`.
@@ -382,8 +392,7 @@ def planFor(
 	:param bands: every physical display, top first, or empty for an ordinary display.
 	:param within: the rectangle of the segment following the focus now. None, or a rectangle
 		on no display the area reaches, uses the area as it is.
-	:param spread: whether to split the layout across displays even when the focus display has
-		room for all of it.
+	:param spread: whether to split the layout across displays.
 	"""
 	area = onHardware(area, bands)
 	reached = bandsIn(area, bands)
@@ -392,8 +401,9 @@ def planFor(
 	focusBand = next((band for band in reached if band.rowStart <= within.row < band.rowEnd), None)
 	if focusBand is None:
 		return Plan(area, bands)
-	if focusBand.numRows > 1 and not spread:
-		return Plan(SegmentRect(focusBand.rowStart, area.col, focusBand.numRows, area.numCols), bands)
+	if not spread:
+		kept = SegmentRect(focusBand.rowStart, area.col, focusBand.numRows, area.numCols)
+		return Plan(onHardware(kept, bands), bands)
 	others = [band for band in reached if band != focusBand]
 	otherBand = max(others, key=lambda band: band.numRows)
 	return Plan(area, bands, focusBand, otherBand)
@@ -474,7 +484,9 @@ def placeSegments(
 ) -> list[SegmentRect]:
 	"""Where each segment of a layout goes, in display coordinates.
 
-	First L{planFor} decides which display the focus segment is on. The rest follows from it.
+	First L{planFor} decides which display the focus segment is on. The rest follows from it,
+	except that a focus segment that L{LayoutSegment.needsRows} trades places with the others
+	when the plan puts it on one row and the other display has more.
 
 	A one row area is divided left to right in cells. Any other is divided top to bottom in
 	rows, and each segment is as wide as the display it is on, so none reaches cells that no
@@ -502,7 +514,7 @@ def placeSegments(
 	"""
 	plan = planFor(area, bands, within, spread)
 	if plan.isSplit:
-		return _placeSplit(layout, plan)
+		return _placeSplit(layout, _withRowsForFocus(layout, plan))
 	area = plan.area
 	if area.numRows == 1:
 		sizes = resolveSizes(layout, area.numCols, "cells")
@@ -525,6 +537,18 @@ def placeSegments(
 		index, boundary, start, end = crossing
 		_settle(layout.name, sizes, unsized, index, boundary, start, end)
 	raise LayoutError(f"layout {layout.name!r} could not be fitted to the displays it reaches")
+
+
+def _withRowsForFocus(layout: AppLayout, plan: Plan) -> Plan:
+	""":return: the plan with its two displays traded where the focus segment needs rows and
+	would otherwise get one. See L{LayoutSegment.needsRows}."""
+	if (
+		not layout.segments[layout.focusIndex].needsRows
+		or plan.focusBand.numRows > 1
+		or plan.otherBand.numRows <= plan.focusBand.numRows
+	):
+		return plan
+	return plan._replace(focusBand=plan.otherBand, otherBand=plan.focusBand)
 
 
 def _placeSplit(layout: AppLayout, plan: Plan) -> list[SegmentRect]:
