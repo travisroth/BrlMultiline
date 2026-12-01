@@ -6,6 +6,7 @@
 Phase 5 of docs/design/terminal-plan.md, decision 11.
 """
 
+import sys
 import types
 import unittest
 from unittest import mock
@@ -44,7 +45,8 @@ class TestTheLayout(unittest.TestCase):
 		self.assertTrue(band.flow)
 		self.assertIsNone(band.size)
 		self.assertEqual(inputLine.size, 1)
-		self.assertIs(inputLine.show.terminal, terminal)
+		self.assertIs(inputLine.show().terminal, terminal)
+		self.assertEqual(band.minRows, terminalLayout.BAND_ROWS)
 
 	def test_tooFewRowsForABandAndAnInputLineIsNoLayout(self):
 		terminal = FakeTerminal([""], 0)
@@ -146,6 +148,83 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 			terminalReading.noteOutput(terminal)
 			terminalReading.stop()
 			self.assertFalse(terminalLayout.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+
+
+class TestReviewOfPhase5(unittest.TestCase):
+	"""The review of 88aa34f."""
+
+	def setUp(self):
+		terminalLayout.forget()
+		self.addCleanup(terminalLayout.forget)
+		self.addCleanup(reviewHold.end)
+		self.terminal = FakeTerminal(["PS C:\\code> git log", "commit 1", "PS C:\\code> ec"], 2)
+
+	def region(self, width=20):
+		(region,) = terminalLayout.InputLine(self.terminal, width).brlMultilineRegions()
+		region.update()
+		return region
+
+	def test_theLockScreenGuardChecksTheTerminal(self):
+		"""NVDA's guard takes anything not an NVDA object as safe unless it names a root object."""
+
+		def guard(obj, shouldLog=True):
+			if not isinstance(obj, FakeTerminal):
+				obj = getattr(obj, "rootNVDAObject", None)
+			return obj is self.terminal
+
+		security = types.ModuleType("utils.security")
+		security.objectBelowLockScreenAndWindowsIsLocked = guard
+		utils = types.ModuleType("utils")
+		utils.security = security
+		with mock.patch.dict(sys.modules, {"utils": utils, "utils.security": security}):
+			self.assertTrue(objectMonitor.isBelowLockScreen(terminalLayout.InputLine(self.terminal, 20)))
+
+	def test_inputLinesOfOnePaneAreTheSame(self):
+		self.assertEqual(terminalLayout.InputLine(self.terminal, 20), terminalLayout.InputLine(self.terminal, 40))
+		other = FakeTerminal(["PS C:\\code>"], 0)
+		self.assertNotEqual(terminalLayout.InputLine(self.terminal, 20), terminalLayout.InputLine(other, 20))
+
+	def test_theInputLineIsALineWhateverTheReadingUnit(self):
+		with mock.patch.object(terminalLayout.TextInfoRegion, "_getReadingUnit", return_value="paragraph"):
+			region = self.region()
+			self.assertEqual(region._getReadingUnit(), "line")
+		self.assertEqual(region.rawText, "PS C:\\code> ec")
+
+	def test_theCaretsCellHasDots7And8(self):
+		self.terminal.caretOffset = 3
+		region = self.region()
+		self.assertEqual(region.brailleCursorPos, 3)
+		self.assertEqual(region.brailleCells[3] & terminalLayout.CARET_DOTS, terminalLayout.CARET_DOTS)
+		self.assertEqual(region.brailleCells[2] & terminalLayout.CARET_DOTS, 0)
+
+	def test_aCaretMoveIsNotOutput(self):
+		terminal = object.__new__(terminalReading.TerminalReading)
+		terminal.windowHandle = 9
+		self.addCleanup(terminalReading.stop)
+		with mock.patch.object(reviewHold, "isHolding", return_value=True):
+			terminalReading.noteCaret(terminal)
+			self.assertFalse(terminalLayout.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+
+	def test_theMarkGoesWhenTheHoldEndsUnasked(self):
+		"""No refresh between two holds asks, so ending the hold has to forget."""
+		with mock.patch.object(reviewHold, "isHolding", return_value=True):
+			terminalLayout.noteOutput(self.terminal, "pane")
+			reviewHold.end()
+			self.assertFalse(terminalLayout.hasOutputBelow(self.terminal, "pane"))
+
+	def test_theMarkAndItsBlanksDoNotRoute(self):
+		with (
+			mock.patch.object(reviewHold, "isHolding", return_value=True),
+			mock.patch.object(terminalReading, "paneKey", return_value="pane"),
+		):
+			terminalLayout.noteOutput(self.terminal, "pane")
+			region = self.region()
+		from brlMultiline import monitorRouting
+
+		self.assertEqual(region.markAt, len(region.rawText))
+		self.assertIsNone(monitorRouting.targetFor(region, len(region.brailleCells) - 1))
+		self.assertIsNone(monitorRouting.targetFor(region, region.markAt))
+		self.assertIs(monitorRouting.targetFor(region, 2).obj, self.terminal)
 
 
 if __name__ == "__main__":

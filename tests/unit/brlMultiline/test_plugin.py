@@ -3989,6 +3989,26 @@ class TestShowingAppLayouts(PluginTestCase):
 		self.settle()
 		self.assertFalse(self.host.isUp)
 
+	def test_anotherPaneOfferingTheSameLayoutShowsItsOwnObject(self):
+		"""Two panes of a terminal offer layouts of one name, each its own input line."""
+		app = object()
+		first = FakeNavigatorObject("Pane A")
+		second = FakeNavigatorObject("Pane B")
+		self.focusOffering(app, chatLayout(lambda: first, name="terminal"))
+		self.settle()
+		panel = self.host.shown.panel
+		self.focusOffering(app, chatLayout(lambda: second, name="terminal"))
+		self.assertIs(self.host.shown.panel, panel)
+		self.assertIs(self.host.liveMonitors()["appLayout.0"].pinned, second)
+
+	def test_theSameNameInAnotherShapeIsPlacedAgain(self):
+		self.focus()
+		self.settle()
+		self.chat.answer = chatLayout(self.messages, focusRows=2)
+		self.focus(name="A message")
+		self.settle()
+		self.assertEqual(self.container.focusSegment.rect.numRows, 2)
+
 	def test_theReportSaysTheFocusOfferedIt(self):
 		obj = FakeNavigatorObject("Terminal", role="terminal")
 		obj.appModule = object()

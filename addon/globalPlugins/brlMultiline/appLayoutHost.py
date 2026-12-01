@@ -8,8 +8,8 @@
 `appLayout` is the contract and knows nothing of NVDA. This is the other half, and it owns
 three things the contract cannot:
 
-1. **Following the focus.** Asked on every focus change. A layout of the same name as the one
-   up is kept as it is, at once, so moving between a chat's messages and its compose box costs
+1. **Following the focus.** Asked on every focus change. A layout of the same name and shape
+   as the one up is kept where it is, at once, taking the new answer's callables, so moving between a chat's messages and its compose box costs
    nothing and loses no one's place. Anything else, a different layout, or none, waits until
    the focus has stayed put for L{SETTLE_SECONDS}, because focus in a web application passes
    through containers on its way and each would otherwise rebuild the display. Leaving the
@@ -172,6 +172,16 @@ def sameAnswer(old: Any, shownKey: Any, new: Any) -> bool:
 	return sameObject(old, new)
 
 
+def sameShape(first: AppLayout, second: AppLayout) -> bool:
+	""":return: whether two layouts place the same segments in the same rows, so one can stand in
+	for the other without placing it again."""
+
+	def shape(layout: AppLayout) -> list:
+		return [(segment.isFocus, segment.size, segment.flow, segment.minRows) for segment in layout.segments]
+
+	return shape(first) == shape(second)
+
+
 class AppLayoutHost:
 	"""Shows the focus's app layout, and takes it down. One per plugin."""
 
@@ -272,9 +282,13 @@ class AppLayoutHost:
 			and layout is not None
 			and layout.name == self.shown.layout.name
 			and spread == self.shown.spread
+			and sameShape(layout, self.shown.layout)
 		):
-			# The same layout: kept as it is, at once. A focus change within it is when a
-			# message list's selection moves, which is the moment its reading pane changes.
+			# The same layout: kept where it is, at once, with the new answer's callables, which
+			# may be bound to the new focus, as a terminal's input line is to its pane. A focus
+			# change within it is when a message list's selection moves, which is the moment its
+			# reading pane changes.
+			self.shown.layout = layout
 			self._cancelPending()
 			self.resolve()
 			return

@@ -294,7 +294,10 @@ too, on a display with three rows or more: the terminal read in the rows above, 
 bottom row the line you are typing on. Once you have reviewed up into the output, typing a
 command keeps your place there, so you can read a path or a name while you type it; Enter, or
 any command that is not reading, gives the rows above back to the caret. While you review output
-and more arrives below you, the last cell of the bottom row shows dots 3, 6, 7 and 8.
+and more arrives below you, the last cell of the bottom row shows dots 3, 6, 7 and 8. Dots 7
+and 8 mark where the caret is on the bottom row, which scrolls to keep the caret in view as you
+type. Where several displays are combined and the focus is on a display of one row, terminals
+offer no layout, since the output would have only that one row.
 
 With several displays combined, the focus stays on the display you put it on. If that display
 has one row, such as a Focus 80, the rest of the layout goes on another display. If it has rows
@@ -2001,7 +2004,8 @@ def brlMultilineLayout(self, focus, area):
    pinned object. With more than one row, segments run top to bottom and sizes are rows. With one row, as on a Focus
    80, segments run left to right and sizes are cells. Several displays driven as one are one
    tall display here, and `columns` is the narrowest of them.
-3. `name` identifies the layout. The same name for the next focus keeps the layout as it is.
+3. `name` identifies the layout. The same name and segment sizes for the next focus keep the
+   layout where it is, with the functions of the new answer.
 4. Each segment has `show`, which is `"focus"` for the segment that follows the focus, an object
    to show, or a function taking no arguments that returns the object to show, asked again each
    time the segment is refreshed. Use a function for something that is replaced, such as a
@@ -2013,10 +2017,12 @@ def brlMultilineLayout(self, focus, area):
    messages around the focus rather than one row of it. Otherwise the flow waits while your
    layout is up, keeping the reader's place, and the focus segment shows the focus as itself,
    which is right for a compose box. Only the focus segment may ask for it.
+7. `"minRows"` on a segment is the fewest rows it can be shown in, one by default. Where
+   combined displays would leave it fewer, the layout is not shown.
 
 How it behaves once it is up:
 
-1. BrlMultiline asks on every focus change in your application. The same name is kept at once.
+1. BrlMultiline asks on every focus change in your application. The same layout is kept at once.
    A different layout, or `None`, waits until the focus has stayed put for a quarter of a second,
    so passing through containers on the way somewhere does not rebuild the display.
 2. Leaving the application takes the layout down at once, without asking.

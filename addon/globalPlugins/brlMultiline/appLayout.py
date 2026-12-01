@@ -117,6 +117,10 @@ class LayoutSegment:
 	around the focus rather than one row of it. Off by default, because a compose box is better
 	shown as itself."""
 
+	minRows: int = 1
+	"""The fewest rows this segment can be placed in. Placement that leaves it fewer, as spreading
+	across displays may, refuses the layout. Not checked on a display of one row."""
+
 	@property
 	def isFocus(self) -> bool:
 		return isinstance(self.show, str) and self.show == FOCUS
@@ -201,7 +205,10 @@ def _parseSegment(layoutName: str, index: int, raw: Any) -> LayoutSegment:
 		raise LayoutError(f"{where} has flow {flow!r}; flow is True or False")
 	if flow and not (isinstance(show, str) and show == FOCUS):
 		raise LayoutError(f"{where} asks for the flow; only the segment showing {FOCUS!r} may")
-	return LayoutSegment(show=show, size=size, flow=flow)
+	minRows = raw.get("minRows", 1)
+	if isinstance(minRows, bool) or not isinstance(minRows, int) or minRows < 1:
+		raise LayoutError(f"{where} has minRows {minRows!r}; it is a whole number, at least 1")
+	return LayoutSegment(show=show, size=size, flow=flow, minRows=minRows)
 
 
 def freeArea(
@@ -487,9 +494,36 @@ def placeSegments(
 	:param within: the rectangle of the segment following the focus now.
 	:param spread: whether the reader wants the layout split across displays. See L{planFor}.
 	:return: one rectangle per segment, in the layout's order.
-	:raises LayoutError: if the sizes do not fit, or a boundary cannot be settled, as when a
-		layout of one segment covers two displays.
+	:raises LayoutError: if the sizes do not fit, a boundary cannot be settled, as when a
+		layout of one segment covers two displays, or a segment has fewer rows than its
+		`LayoutSegment.minRows`.
 	"""
+	return _checkedRows(layout, _place(layout, area, bands, within, spread))
+
+
+def _checkedRows(layout: AppLayout, rects: list[SegmentRect]) -> list[SegmentRect]:
+	""":return: the rectangles, where each segment has its `LayoutSegment.minRows`.
+
+	:raises LayoutError: if one has fewer.
+	"""
+	if any(rect.numRows > 1 for rect in rects):
+		for index, (segment, rect) in enumerate(zip(layout.segments, rects)):
+			if rect.numRows < segment.minRows:
+				raise LayoutError(
+					f"segment {index} of layout {layout.name!r} was placed in {rect.numRows} rows "
+					f"and needs {segment.minRows}",
+				)
+	return rects
+
+
+def _place(
+	layout: AppLayout,
+	area: SegmentRect,
+	bands: Sequence[Band],
+	within: SegmentRect | None,
+	spread: bool,
+) -> list[SegmentRect]:
+	"""Place a layout's segments, as L{placeSegments} describes, before their rows are checked."""
 	plan = planFor(area, bands, within, spread)
 	if plan.isSplit:
 		return _placeSplit(layout, plan)

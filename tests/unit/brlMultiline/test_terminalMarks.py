@@ -795,7 +795,7 @@ class TestReviewOfPhases3And4(unittest.TestCase):
 
 	def test_outputThatPrintsAPromptIsKept(self):
 		shell = Shell()
-		shell.run('echo "PS C:\code>"', [PROMPT])
+		shell.run(r'echo "PS C:\code>"', [PROMPT])
 		self.assertEqual(span(shell.pane, shell.lines), [PROMPT])
 
 	def test_aFirstLineStillBeingWrittenIsFoundOnceItHasGrown(self):

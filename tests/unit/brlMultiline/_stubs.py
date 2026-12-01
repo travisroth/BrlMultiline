@@ -629,8 +629,16 @@ class BrailleBuffer(AutoPropertyObject):
 		self.windowStartPos = 0
 
 	def scrollTo(self, region, pos):
+		"""As NVDA's: a window at a time until the position is in it."""
 		if region not in self.regions:
 			raise LookupError(f"{region!r} is not in this buffer")
+		pos = self.regionPosToBufferPos(region, pos)
+		while pos >= self.windowEndPos:
+			if not self._nextWindow():
+				break
+		while pos < self.windowStartPos:
+			if not self._previousWindow():
+				break
 
 	def routeTo(self, pos):
 		self.routedTo = pos

@@ -703,5 +703,37 @@ class TestDescribing(unittest.TestCase):
 		self.assertIn("now nothing", lines[1])
 
 
+class TestTheFewestRowsASegmentTakes(unittest.TestCase):
+	"""A terminal's band needs two rows, which spreading across displays may not leave it."""
+
+	area = SegmentRect(0, 0, MONARCH_ROWS + 1, FOCUS_COLS)
+
+	def terminal(self):
+		return parseLayout(
+			layout({"show": FOCUS, "flow": True, "minRows": 2}, {"size": 1, "show": object()}, name="terminal"),
+		)
+
+	def test_aFocus80HoldingTheFocusRefusesIt(self):
+		focus = SegmentRect(MONARCH_ROWS, 0, 1, FOCUS_COLS)
+		with self.assertRaises(LayoutError):
+			placeSegments(self.terminal(), self.area, COMBINED, focus, spread=True)
+
+	def test_aMonarchHoldingTheFocusPlacesIt(self):
+		rects = placeSegments(self.terminal(), self.area, COMBINED, SegmentRect(2, 0, 2, MONARCH_COLS), spread=True)
+		self.assertEqual(rects[0].numRows, MONARCH_ROWS)
+
+	def test_oneDisplayPlacesIt(self):
+		rects = placeSegments(self.terminal(), SegmentRect(0, 0, MONARCH_ROWS, MONARCH_COLS))
+		self.assertEqual(rows(rects), [(0, MONARCH_ROWS - 1), (MONARCH_ROWS - 1, 1)])
+
+	def test_aBadMinimumIsRefused(self):
+		for bad in (0, True, "2", 1.5):
+			with self.subTest(bad=bad), self.assertRaises(LayoutError):
+				parseLayout(layout({"show": FOCUS, "minRows": bad}))
+
+	def test_theDefaultIsOne(self):
+		self.assertEqual(parseLayout(layout({"show": FOCUS})).segments[0].minRows, 1)
+
+
 if __name__ == "__main__":
 	unittest.main()

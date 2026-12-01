@@ -83,11 +83,14 @@ def held():
 
 
 def end() -> None:
-	"""End the hold, giving NVDA its caret back."""
+	"""End the hold, giving NVDA its caret back, and forget the output that arrived during it."""
 	global _held
 	if _held is not None:
 		log.debug("BrlMultiline: the review hold ends")
 	_held = None
+	from . import terminalLayout
+
+	terminalLayout.forget()
 
 
 def noteReaderReviewMove(handler) -> None:
@@ -100,6 +103,8 @@ def noteReaderReviewMove(handler) -> None:
 	global _held
 	obj = flowCursor.reviewObject() if flowCursor.isReviewing(handler) else None
 	if obj is not None and isTerminal(obj) and _isFlowing(obj):
+		if _held is not None and not isHolding(obj):
+			end()
 		if _held is None:
 			log.debug("BrlMultiline: holding the review position against output")
 		_held = obj

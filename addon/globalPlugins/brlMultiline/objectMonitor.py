@@ -47,7 +47,8 @@ OWN_REGIONS_METHOD = "brlMultilineRegions"
 
 For something that is not a whole object, such as a terminal's input line, which NVDA's regions
 for the terminal would freeze at the line it was on when first shown. Its regions are not pinned,
-and it is never read as a flow."""
+it is never read as a flow, and a cursor in them is kept in the window. It needs a
+`rootNVDAObject` naming the object it reads, which NVDA's lock screen guard checks."""
 
 MIN_FLOW_ROWS = 2
 """The fewest rows a segment can show a pinned document or table as a flow in.
@@ -605,7 +606,22 @@ class ObjectMonitor:
 				saved = False
 		if not saved and segment.regions:
 			container.focus(segment.regions[-1])
+		if self.ownRegions() is not None:
+			self._scrollToCursor(segment)
 		container.updateDisplay()
+
+	def _scrollToCursor(self, segment: "BrailleBufferSegment") -> None:
+		"""Keep the cursor of an object's own regions in the segment's window, as NVDA keeps the
+		caret in view for the focus, since an input line is typed on while the focus is elsewhere."""
+		for region in self.regions or ():
+			position = getattr(region, "brailleCursorPos", None)
+			if position is None:
+				continue
+			try:
+				segment.scrollTo(region, position)
+			except LookupError:
+				log.debug(f"Could not keep the cursor in view in segment {self.segmentKey!r}", exc_info=True)
+			return
 
 	def __repr__(self) -> str:
 		return f"<ObjectMonitor {self.name!r} in segment {self.segmentKey!r}>"

@@ -872,3 +872,42 @@ class TestPagingAPinnedTable(MonitorTestCase):
 		self.pinDocument()
 		self.assertEqual(self.plugin.tablesInColumns(), {})
 		self.assertIsNone(self.plugin.tables.tableToPage(None))
+
+
+class TestAnInputLineInARow(MonitorTestCase):
+	"""An object with its own regions keeps its cursor in view, as a terminal's input line needs."""
+
+	def test_typingPastTheRowKeepsTheCaretInView(self):
+		from brlMultiline import terminalLayout
+
+		self.pinDocument()
+		terminal = FakeNavigatorObject("Terminal", role="terminal")
+		terminal.lines = [r"PS C:\code> " + "x" * 10]
+		terminal.caretIndex = 0
+		terminal.caretOffset = len(terminal.lines[0]) - 1
+		monitor = ObjectMonitor(terminalLayout.InputLine(terminal, MONARCH_COLS), PINNED_KEY)
+		monitor.refresh(reveal=True)
+		terminal.lines[0] += "y" * 40
+		terminal.caretOffset = len(terminal.lines[0]) - 1
+		monitor.refresh()
+		region = self.segment.regions[-1]
+		position = self.segment.regionPosToBufferPos(region, region.brailleCursorPos)
+		self.assertGreater(self.segment.windowStartPos, 0)
+		self.assertLess(position, self.segment.windowEndPos)
+		self.assertGreaterEqual(position, self.segment.windowStartPos)
+
+	def test_aCaretMoveAloneIsDrawn(self):
+		from brlMultiline import terminalLayout
+
+		self.pinDocument()
+		terminal = FakeNavigatorObject("Terminal", role="terminal")
+		terminal.lines = [r"PS C:\code> dir"]
+		terminal.caretIndex = 0
+		terminal.caretOffset = 3
+		monitor = ObjectMonitor(terminalLayout.InputLine(terminal, MONARCH_COLS), PINNED_KEY)
+		monitor.refresh(reveal=True)
+		before = self.handler.updateCount
+		terminal.caretOffset = 5
+		monitor.refresh()
+		self.assertGreater(self.handler.updateCount, before)
+		self.assertEqual(self.segment.regions[-1].brailleCursorPos, 5)

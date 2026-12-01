@@ -81,9 +81,11 @@ return {
 }
 ```
 
-1. **`name`** identifies the layout. A focus change that returns the same name keeps the
-   layout as it is, so panning positions survive moving between the compose box and the
-   message list. A different name replaces it, and `None` takes it down.
+1. **`name`** identifies the layout. A focus change that returns the same name, with the
+   same segments in the same sizes, keeps the layout where it is, so panning positions survive
+   moving between the compose box and the message list. Its callables are taken from the new
+   answer, since they may be bound to the new focus, as a terminal's input line is to its pane.
+   A different name or shape replaces it, and `None` takes it down.
 2. **`segments`** run top to bottom on a display with more than one row, and left to right
    on a single row display such as a Focus 80. That is the rule the configured arrangement
    already follows, and it is why a Monarch never gets side by side segments: rows are what
@@ -94,6 +96,10 @@ return {
    must be; an `NVDAObject`, which is pinned as it is; or a callable taking no arguments and
    returning an `NVDAObject` or `None`, which is asked again whenever the segment is
    refreshed. The callable is what the reading pane needs.
+5. **`minRows`**, optional, is the fewest rows a segment can be placed in. Placement that
+   leaves fewer, as spreading across displays can, refuses the layout. A terminal's band asks
+   for two, so a Focus 80 holding the focus beside a Monarch gets no terminal layout rather
+   than one row of output over a Monarch of input line.
 
 `display` carries `rows` and `columns`, in the spirit of `braille.handler.displayDimensions`,
 but counting only the free area: the rows not holding a pin on a multi row display, and the

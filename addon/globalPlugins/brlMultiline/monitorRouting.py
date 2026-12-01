@@ -83,10 +83,18 @@ def regionAt(segment, position: int) -> tuple[Any, int] | None:
 		return None
 
 
+ROUTES_AT_METHOD = "routesAt"
+"""A method a region may have, answering whether a press on one of its cells goes anywhere, for a
+cell that stands for no text, such as the mark on a terminal's input line."""
+
+
 def targetFor(region, at: int) -> Target | None:
 	""":return: what pressing a position in a region reaches, or None if nothing."""
 	shown = getattr(region, "obj", None)
 	if shown is None:
+		return None
+	routes = getattr(region, ROUTES_AT_METHOD, None)
+	if routes is not None and not routes(at):
 		return None
 	info = None
 	getInfo = getattr(region, "getTextInfoForBraillePos", None)

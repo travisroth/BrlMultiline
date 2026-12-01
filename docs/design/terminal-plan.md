@@ -656,6 +656,30 @@ For the Monarch: allow app layouts on it, then in Windows Terminal type a comman
 output in the band while the bottom row shows what is typed; review up, let a long command print,
 and feel for the mark at the end of the bottom row; and move to the tab strip and back.
 
+## Review of phase 5
+
+A review of 88aa34f found six things, each now fixed and tested.
+
+1. **The lock screen.** NVDA's guard takes anything that is not an NVDA object as safe unless
+   it has a `rootNVDAObject`, and the input line had none, so it could be read while Windows
+   was locked. `InputLine.rootNVDAObject` is the terminal, which the guard checks.
+2. **Another pane.** Two panes offer layouts of one name, and the host kept the first's input
+   line. The input line is now a callable, and the host takes the callables of a same named
+   layout of the same shape from the new answer. Input lines of one pane compare equal, so the
+   reader's place is kept while the pane is.
+3. **The caret.** The row did not follow typing past its width, and NVDA draws its cursor only
+   in the focus segment, the band. The input line's caret cell has dots 7 and 8, so a caret move
+   changes the cells and is drawn, and the monitor scrolls an object's own regions to their
+   cursor, as NVDA does for the focus.
+4. **Read by paragraph.** The input line inherited the reader's reading unit, and a terminal may
+   be one paragraph. `InputLineRegion` always reads a line.
+5. **The output mark.** A caret move counted as output; now only output does. The note is
+   forgotten when the hold ends, not when the row next asks, and the mark and the blanks before
+   it do not route: monitor routing asks a region's `routesAt` first.
+6. **Combined displays.** A Focus 80 holding the focus beside a Monarch put the band on the one
+   row and the input line over the Monarch. A segment may now give `minRows`; the band gives
+   two, and placement that leaves fewer refuses the layout.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already

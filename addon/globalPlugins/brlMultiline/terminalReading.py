@@ -396,7 +396,7 @@ def jumpTo(obj, raw: str, lines: list[str], index: int) -> str:
 def noteCaret(obj) -> None:
 	"""The caret moved or the terminal gained focus: copy the lines around it once it is still."""
 	_restart("copy", obj, CARET_SETTLE_MS, takeCopy)
-	noteOutput(obj)
+	_awaitSettle(obj)
 
 
 def takeCopy(obj) -> None:
@@ -433,9 +433,14 @@ def noteSubmission(obj) -> None:
 
 
 def noteOutput(obj) -> None:
-	"""Output arrived or the caret moved: judge the waiting Enter once things have stopped changing,
-	and note it for the input line where the reader's place is held."""
+	"""Output arrived: note it for the input line where the reader's place is held, and judge the
+	waiting Enter once things have stopped changing."""
 	terminalLayout.noteOutput(obj, paneKey(obj))
+	_awaitSettle(obj)
+
+
+def _awaitSettle(obj) -> None:
+	"""Judge the waiting Enter once the terminal has stopped changing."""
 	if paneOf(obj).pending is not None:
 		_restart("settle", obj, OUTPUT_SETTLE_MS, settle)
 

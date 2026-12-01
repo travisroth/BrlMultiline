@@ -11,16 +11,24 @@ docs/design/terminal-plan.md, decision 11 and "How phase 5 is built".
 
 from __future__ import annotations
 
+import textInfos
 from braille.regions.textInfo import TextInfoRegion
 from logHandler import log
 
 LAYOUT_NAME = "terminal"
 
-MIN_ROWS = 3
-"""The fewest rows the layout is offered on: two for the band, one for the input line."""
+BAND_ROWS = 2
+"""The fewest rows the band is read in, which placement must leave it."""
+
+MIN_ROWS = BAND_ROWS + 1
+"""The fewest rows the layout is offered on: the band's, and one for the input line."""
 
 OUTPUT_BELOW_CELL = 0xE4
 """Dots 3, 6, 7 and 8, the bottom half of the cell: output has arrived below the reader."""
+
+CARET_DOTS = 0xC0
+"""Dots 7 and 8, added to the cell the caret is on. NVDA draws its cursor only in the focus
+segment, which in this layout is the band."""
 
 _outputWhileHeld: set = set()
 """The panes, by key, where output has arrived while the review hold held the reader's place."""
@@ -35,11 +43,13 @@ def layoutFor(terminal, display) -> dict | None:
 	"""
 	if display.rows < MIN_ROWS:
 		return None
+	line = InputLine(terminal, display.columns)
 	return {
 		"name": LAYOUT_NAME,
 		"segments": [
-			{"show": "focus", "flow": True},
-			{"size": 1, "show": InputLine(terminal, display.columns)},
+			{"show": "focus", "flow": True, "minRows": BAND_ROWS},
+			# Asked again, so a layout the host keeps for another pane shows that pane's line.
+			{"size": 1, "show": lambda: line},
 		],
 	}
 
@@ -89,6 +99,24 @@ class InputLine:
 			raise AttributeError(name)
 		return getattr(self.terminal, name)
 
+	@property
+	def rootNVDAObject(self):
+		"""The terminal, which NVDA's lock screen guard checks for anything not an NVDA object."""
+		return self.terminal
+
+	def __eq__(self, other) -> bool:
+		if not isinstance(other, InputLine):
+			return NotImplemented
+		if other.terminal is self.terminal:
+			return True
+		try:
+			return bool(other.terminal == self.terminal)
+		except Exception:
+			return False
+
+	def __hash__(self) -> int:
+		return id(self.terminal)
+
 	def brlMultilineRegions(self) -> list:
 		""":return: the region for the input line. See `objectMonitor.OWN_REGIONS_METHOD`."""
 		return [InputLineRegion(self.terminal, self.width)]
@@ -97,16 +125,28 @@ class InputLine:
 class InputLineRegion(TextInfoRegion):
 	"""The line a terminal's caret is on, read again at every refresh, so it follows the caret.
 
-	A cell at the end of the row says output has arrived below the reader while the review hold
-	keeps their place. See `hasOutputBelow`.
+	Always a line, whatever the reader's reading unit, since a terminal may make its whole buffer
+	one paragraph. The caret's cell has `CARET_DOTS`. A cell at the end of the row says output has
+	arrived below the reader while the review hold keeps their place; see `hasOutputBelow`. That
+	cell and the blanks before it do not route.
 	"""
 
 	def __init__(self, obj, width: int) -> None:
 		super().__init__(obj)
 		self.width = width
+		self.markAt: int | None = None
+		"""The first cell added for the mark, or None without one."""
+
+	def _getReadingUnit(self):
+		return textInfos.UNIT_LINE
 
 	def update(self) -> None:
 		super().update()
+		self.markAt = None
+		caret = self.brailleCursorPos
+		if caret is not None and 0 <= caret < len(self.brailleCells):
+			self.brailleCells = list(self.brailleCells)
+			self.brailleCells[caret] |= CARET_DOTS
 		try:
 			from .terminalReading import paneKey
 
@@ -115,12 +155,17 @@ class InputLineRegion(TextInfoRegion):
 			log.debugWarning("BrlMultiline: could not tell whether output is below the reader", exc_info=True)
 			below = False
 		if below:
+			self.markAt = len(self.brailleCells)
 			self.brailleCells, self.brailleToRawPos = withMarkAtEnd(
 				list(self.brailleCells),
 				list(self.brailleToRawPos),
 				self.width,
 				len(self.rawText),
 			)
+
+	def routesAt(self, braillePos: int) -> bool:
+		""":return: whether a press on a cell goes anywhere. See `monitorRouting.ROUTES_AT_METHOD`."""
+		return self.markAt is None or braillePos < self.markAt
 
 
 def withMarkAtEnd(cells: list, toRaw: list, width: int, rawLength: int) -> tuple[list, list]:
