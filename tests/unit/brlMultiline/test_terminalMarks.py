@@ -360,12 +360,12 @@ class TestQuotedCopies(unittest.TestCase):
 		self.shell.run("git status", ["On branch master", "nothing to commit"])
 		self.quote = self.shell.lines[:-1]
 
-	def test_aQuotedCopyBelowTheNewestMarkIsNotFoundRatherThanJumpedTo(self):
+	def test_aQuotedCopyBelowTheNewestMarkIsNotJumpedTo(self):
 		# Printed by something with no Enter of its own, such as a job in the background.
 		shell = self.shell
 		shell.lines.extend([*self.quote, "the rest of the notes"])
-		self.assertEqual(shell.pane.placeAll(shell.lines), [])
-		self.assertEqual(shell.pane.latest(shell.lines), (Outcome.NOT_FOUND, None))
+		_, placed = shell.pane.latest(shell.lines)
+		self.assertEqual(placed.promptAt, shell.index(f"{PROMPT} git status", 0))
 
 	def test_aQuotedCopyAboveANewerMarkIsNotAPlaceForTheOlder(self):
 		shell = self.shell
@@ -379,6 +379,17 @@ class TestQuotedCopies(unittest.TestCase):
 		shell.run("type notes.txt", [f"{PROMPT} rm -r build", "removed"])
 		prompts = [placed.promptAt for placed in shell.pane.commands(shell.lines)]
 		self.assertNotIn(shell.index(f"{PROMPT} rm -r build"), prompts)
+
+	def test_anIdenticalRunFromBeforeTheMarksIsNotTakenForTheNewest(self):
+		"""Scrollback from before NVDA watched this pane: the same command after the same output."""
+		run = [f"{PROMPT} git status", "On branch master", "Untracked files:", "        notes.md", ""]
+		shell = Shell(history=["Windows PowerShell", *run, *run])
+		shell.run("git status", run[1:])
+		newest = shell.index(f"{PROMPT} git status")
+		self.assertEqual(shell.pane.latest(shell.lines)[1].promptAt, newest)
+		shell.run("dir", ["a.txt"])
+		placed = [placed.promptAt for placed in shell.pane.placeAll(shell.lines)]
+		self.assertEqual(placed, [newest, shell.index(f"{PROMPT} dir")])
 
 	def test_identicalCommandsWithIdenticalOutputAreStillToldApart(self):
 		shell = Shell(history=["Windows PowerShell"])

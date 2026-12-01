@@ -415,6 +415,9 @@ class FlowBand(PanelOwner):
 		"""
 		# Before attaching, so the first thing drawn is drawn the way the reader wants it.
 		self._applyUnwrap(control)
+		control.caretApart = lambda: self.isCaretApart(control)
+		if control.isCaretApart():
+			control.syncToCursor(why="the band showing a layout with the caret's line apart")
 		segment.attach(control)
 		# The pending pass belongs to whatever was being read before this. Its delay was
 		# chosen for that content and its first act would be to read this instead.
@@ -422,6 +425,23 @@ class FlowBand(PanelOwner):
 		self._cancelFill()
 		self._scheduleLiveRead()
 		self._scheduleFill()
+
+	def isCaretApart(self, control) -> bool:
+		""":return: whether the layout up shows the caret's line apart from the band while the band
+		follows the caret, so the band ends above it. See `appLayout.LayoutSegment.caretApart`.
+
+		:param control: the band's controller, whose source says whether it reads at the review
+			cursor. The review cursor is shown as it always is, except on the caret's line, where
+			NVDA leaves it when the review cursor follows the caret, as after Enter.
+		"""
+		appLayouts = getattr(self.plugin, "appLayouts", None)
+		if appLayouts is None or not appLayouts.isCaretApart():
+			return False
+		source = getattr(control, "source", None)
+		following = getattr(source, "isFollowingReview", None)
+		if not (callable(following) and following()):
+			return True
+		return flowCursor.isReviewOnCaretLine(getattr(source, "obj", None))
 
 	def _scheduleLiveRead(self, millis: int | None = None) -> None:
 		"""Arrange to read a table laid out in columns again.

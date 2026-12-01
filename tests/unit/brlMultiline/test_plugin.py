@@ -4001,6 +4001,17 @@ class TestShowingAppLayouts(PluginTestCase):
 		self.assertIs(self.host.shown.panel, panel)
 		self.assertIs(self.host.liveMonitors()["appLayout.0"].pinned, second)
 
+	def test_theHostSaysWhenTheCaretsLineIsApart(self):
+		layout = {
+			"name": "terminal",
+			"segments": [{"show": "focus", "flow": True, "caretApart": True}, {"size": 1, "show": self.messages}],
+		}
+		self.focusOffering(object(), layout)
+		self.settle()
+		self.assertEqual(self.host.isCaretApart(), self.host.flowSegmentKey() is not None)
+		self.host.takeDown("asked")
+		self.assertFalse(self.host.isCaretApart())
+
 	def test_theSameNameInAnotherShapeIsPlacedAgain(self):
 		self.focus()
 		self.settle()

@@ -18,10 +18,11 @@ from logHandler import log
 LAYOUT_NAME = "terminal"
 
 BAND_ROWS = 2
-"""The fewest rows the band is read in, which placement must leave it."""
+"""The fewest rows the band is read in."""
 
-MIN_ROWS = BAND_ROWS + 1
-"""The fewest rows the layout is offered on: the band's, and one for the input line."""
+NARROW_COLUMNS = 40
+"""A display narrower than this gives the input line two rows, since a prompt such as PowerShell's
+takes most of one, and keeping the caret in view would scroll the prompt off."""
 
 OUTPUT_BELOW_CELL = 0xE4
 """Dots 3, 6, 7 and 8, the bottom half of the cell: output has arrived below the reader."""
@@ -41,17 +42,24 @@ def layoutFor(terminal, display) -> dict | None:
 	:param display: the room offered, an `appLayout.DisplayArea`.
 	:return: the layout, or None on a display with too few rows for a band and an input line.
 	"""
-	if display.rows < MIN_ROWS:
+	rows = inputRows(display.columns)
+	if display.rows < BAND_ROWS + rows:
 		return None
-	line = InputLine(terminal, display.columns)
+	line = InputLine(terminal, display.columns * rows)
 	return {
 		"name": LAYOUT_NAME,
 		"segments": [
-			{"show": "focus", "flow": True, "minRows": BAND_ROWS},
+			{"show": "focus", "flow": True, "caretApart": True},
 			# Asked again, so a layout the host keeps for another pane shows that pane's line.
-			{"size": 1, "show": lambda: line},
+			{"size": rows, "show": lambda: line},
 		],
 	}
+
+
+def inputRows(columns: int) -> int:
+	""":return: how many rows the input line takes on a display this many cells wide. See
+	`NARROW_COLUMNS`."""
+	return 2 if columns < NARROW_COLUMNS else 1
 
 
 def noteOutput(obj, key) -> None:
@@ -91,6 +99,9 @@ class InputLine:
 	"""
 
 	def __init__(self, terminal, width: int) -> None:
+		"""
+		:param width: the cells of the input line's segment, across all its rows.
+		"""
 		self.terminal = terminal
 		self.width = width
 

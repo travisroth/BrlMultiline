@@ -291,13 +291,16 @@ application and nowhere else. The [Teams add-on](https://github.com/travisroth/m
 one: while you type in a chat, the history above and the compose box below. Moving into the
 history takes the layout down, so the whole display follows you there. Terminals offer one
 too, on a display with three rows or more: the terminal read in the rows above, and on the
-bottom row the line you are typing on. Once you have reviewed up into the output, typing a
+bottom row the line you are typing on. On a display narrower than 40 cells, such as a Monarch,
+the line you are typing on takes the bottom two rows, so the prompt and what you type fit, and
+the layout needs four rows. While you are not reviewing, the rows above end with the output
+just above your prompt, as the screen shows it, so the prompt is not shown twice. Once you have
+reviewed up into the output, typing a
 command keeps your place there, so you can read a path or a name while you type it; Enter, or
 any command that is not reading, gives the rows above back to the caret. While you review output
-and more arrives below you, the last cell of the bottom row shows dots 3, 6, 7 and 8. Dots 7
-and 8 mark where the caret is on the bottom row, which scrolls to keep the caret in view as you
-type. Where several displays are combined and the focus is on a display of one row, terminals
-offer no layout, since the output would have only that one row.
+and more arrives below you, the last cell of that line shows dots 3, 6, 7 and 8. Dots 7
+and 8 mark where the caret is on it, and it scrolls to keep the caret in view as you
+type.
 
 With several displays combined, the focus stays on the display you put it on. If that display
 has one row, such as a Focus 80, the rest of the layout goes on another display. If it has rows
@@ -2017,8 +2020,9 @@ def brlMultilineLayout(self, focus, area):
    messages around the focus rather than one row of it. Otherwise the flow waits while your
    layout is up, keeping the reader's place, and the focus segment shows the focus as itself,
    which is right for a compose box. Only the focus segment may ask for it.
-7. `"minRows"` on a segment is the fewest rows it can be shown in, one by default. Where
-   combined displays would leave it fewer, the layout is not shown.
+7. `"caretApart": True` on a focus segment that asks for the flow says another of your segments
+   shows the caret's line. While the flow follows the caret, it then ends on the line above, as
+   the screen does above an input line, rather than showing that line twice.
 
 How it behaves once it is up:
 

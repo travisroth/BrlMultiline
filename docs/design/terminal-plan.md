@@ -658,7 +658,8 @@ and feel for the mark at the end of the bottom row; and move to the tab strip an
 
 ## Review of phase 5
 
-A review of 88aa34f found six things, each now fixed and tested.
+A review of 88aa34f found six things. Five are fixed and tested; the sixth was tried and taken
+back.
 
 1. **The lock screen.** NVDA's guard takes anything that is not an NVDA object as safe unless
    it has a `rootNVDAObject`, and the input line had none, so it could be read while Windows
@@ -676,9 +677,44 @@ A review of 88aa34f found six things, each now fixed and tested.
 5. **The output mark.** A caret move counted as output; now only output does. The note is
    forgotten when the hold ends, not when the row next asks, and the mark and the blanks before
    it do not route: monitor routing asks a region's `routesAt` first.
-6. **Combined displays.** A Focus 80 holding the focus beside a Monarch put the band on the one
-   row and the input line over the Monarch. A segment may now give `minRows`; the band gives
-   two, and placement that leaves fewer refuses the layout.
+6. **Combined displays, left as it was.** A Focus 80 holding the focus beside a Monarch puts the
+   focus segment on the one row and the input line over the Monarch, so the band has no flow.
+   Refusing the layout there was tried, and on the hardware it took away what the layout was
+   for: with no layout, typing ends the review hold, so the reader lost their place in the
+   output at every key. Placed as before, the review hold still holds the reader's place while
+   they type, and the Focus 80 shows the review cursor's line. Which display should hold the
+   output and which the input line in that arrangement is still open.
+
+## After the phase 5 review, on the Monarch
+
+1. **An identical run above the newest.** A `git status` whose output and the lines above it
+   matched one still in the scrollback from before NVDA watched the pane was not found, since
+   more places matched than marks. A mark now keeps `at`, the line its output started on. Lines
+   are added below and dropped from the top, so it is never found below that line, which also
+   keeps a quoting copy printed later from being taken for it; of the places above, the lowest
+   is taken, since an identical run above it is older. Where the scrollback is full and drops a
+   line for every line added, a copy printed later can come to lie above `at`; that is left.
+2. **The prompt on a narrow display.** On the Monarch's 32 cells PowerShell's prompt took most
+   of the input row, and keeping the caret in view scrolled it off, leaving only what was typed.
+   Below `terminalLayout.NARROW_COLUMNS` cells the input line has two rows, so the layout needs
+   four rows there.
+3. **The prompt twice.** Outside a hold the band follows the caret, and put the prompt on its top
+   row with the input line showing it again below. The layout's focus segment now says
+   `caretApart`, and while the band follows the caret it ends on the row above the caret's, so
+   it shows the output above the prompt, bottom to top as the screen does, and the prompt is
+   shown once, on the input line. Reading at the review cursor, as in a hold, is unchanged, except
+   where the review cursor is on the caret's line, as NVDA leaves it when it follows the caret.
+   The band ends above the whole of the caret's line, which Windows Terminal pads to its width
+   and so wraps onto several rows of a Monarch. After Enter the band is read again from the
+   caret, and reading back is often refused before a band's worth of rows comes; what came is
+   shown, and the rest is owed and fetched by the band's later passes, as for the rows above the
+   caret while writing. The debt is the caret's: it is dropped once the caret's line is no
+   longer shown apart, as when the reader reviews elsewhere, and any debt is dropped when the
+   reader pans, before the pan reads anything, since paying it would put the band back at the
+   caret and undo the pan. Ending above the caret is an operation of its own, since the band
+   asks for it when it attaches a flow, outside any operation, and a source that starts the
+   budget there leaves it active: every later operation then found it spent, refused every pan
+   at once, and ran out of time on every review move. See `FlowController._endAboveTheCaret`.
 
 ## Open questions
 

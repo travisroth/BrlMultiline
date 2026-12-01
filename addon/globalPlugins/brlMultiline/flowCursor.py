@@ -82,6 +82,22 @@ def reviewPositionIn(obj):
 		return None
 
 
+def isReviewOnCaretLine(obj) -> bool:
+	""":return: whether the review cursor is in this object, on the line its caret is on, as NVDA
+	leaves it where the review cursor follows the caret. False where that cannot be read."""
+	review = reviewPositionIn(obj)
+	if review is None:
+		return False
+	try:
+		caret = obj.makeTextInfo(textInfos.POSITION_CARET)
+		caret.expand(textInfos.UNIT_LINE)
+		review.expand(textInfos.UNIT_LINE)
+		return caret.compareEndPoints(review, "startToStart") == 0
+	except Exception:
+		log.debugWarning("BrlMultiline: could not compare the review cursor with the caret", exc_info=True)
+		return False
+
+
 def readerPositionIn(obj, followsReview: bool):
 	"""Where the reader's cursor is in an object.
 

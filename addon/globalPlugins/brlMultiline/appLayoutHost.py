@@ -177,7 +177,9 @@ def sameShape(first: AppLayout, second: AppLayout) -> bool:
 	for the other without placing it again."""
 
 	def shape(layout: AppLayout) -> list:
-		return [(segment.isFocus, segment.size, segment.flow, segment.minRows) for segment in layout.segments]
+		return [
+			(segment.isFocus, segment.size, segment.flow, segment.caretApart) for segment in layout.segments
+		]
 
 	return shape(first) == shape(second)
 
@@ -228,6 +230,13 @@ class AppLayoutHost:
 		if not self.isUp:
 			return None
 		return self.shown.panel.flowKey
+
+	def isCaretApart(self) -> bool:
+		""":return: whether the layout up shows the caret's line apart from the flow, so the flow
+		ends above it. See `LayoutSegment.caretApart`."""
+		if self.flowSegmentKey() is None:
+			return False
+		return self.shown.layout.segments[self.shown.layout.focusIndex].caretApart
 
 	def liveMonitors(self) -> dict[str, ObjectMonitor]:
 		""":return: the secondary segments' monitors whose segments are on the display now.

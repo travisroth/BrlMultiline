@@ -96,10 +96,10 @@ return {
    must be; an `NVDAObject`, which is pinned as it is; or a callable taking no arguments and
    returning an `NVDAObject` or `None`, which is asked again whenever the segment is
    refreshed. The callable is what the reading pane needs.
-5. **`minRows`**, optional, is the fewest rows a segment can be placed in. Placement that
-   leaves fewer, as spreading across displays can, refuses the layout. A terminal's band asks
-   for two, so a Focus 80 holding the focus beside a Monarch gets no terminal layout rather
-   than one row of output over a Monarch of input line.
+5. **`caretApart`**, optional on a focus segment asking for the flow, says another segment shows
+   the caret's line. While the flow follows the caret it then ends on the row above it, as the
+   screen does above an input line, so the line is not shown twice. Reading at the review
+   cursor is unchanged. A terminal's layout sets it.
 
 `display` carries `rows` and `columns`, in the spirit of `braille.handler.displayDimensions`,
 but counting only the free area: the rows not holding a pin on a multi row display, and the

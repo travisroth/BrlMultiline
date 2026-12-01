@@ -30,6 +30,7 @@ The controller also owns the two things a flow must be exact about:
 import contextlib
 import dataclasses
 import enum
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from logHandler import log
@@ -234,6 +235,15 @@ class FlowController(PanelOwner):
 		self._presentation = self._presentationFor(indentStyle, lineFocus)
 		"""The settings the band was last drawn under. See `reconfigure`."""
 
+		self._owedApart = False
+		"""Whether `_owedAbove` is owed for ending above the caret's line, and so dropped once the
+		caret's line is no longer shown apart."""
+
+		self.caretApart: Callable[[], bool] | None = None
+		"""Asked whether another segment shows the caret's line now, as a terminal's input line
+		does. While it says so, following the caret ends the window on the row above the
+		caret's. Set by the band. See `_endAboveTheCaret`."""
+
 		self._focusFitted: tuple | None = None
 		"""The driver the focus square was last fitted for, and the square. See `_focusGlyph`."""
 
@@ -384,7 +394,13 @@ class FlowController(PanelOwner):
 		if result.kind is not ResultKind.BLOCK or result.block is None:
 			log.debugWarning(f"A flow could not enter at the cursor: {result.kind} {result.message}")
 			return False
-		return self._enterAtBlock(result, contextRows, fill)
+		entered = self._enterAtBlock(result, contextRows, fill)
+		if entered and fill and self.isCaretApart():
+			self._endAboveTheCaret()
+			self._note("entered afresh at the cursor, ending above the caret's line shown apart")
+		elif entered and self.live:
+			log.debug("BrlMultiline band: entered afresh at the cursor")
+		return entered
 
 	def topPosition(self):
 		""":return: where the text on the window's top row begins, or None.
@@ -698,8 +714,9 @@ class FlowController(PanelOwner):
 		"""
 		wanted = self._owedAbove
 		active = self.activeBlockId
-		if not wanted or active is None:
+		if not wanted or active is None or (self._owedApart and not self.isCaretApart()):
 			self._owedAbove = 0
+			self._owedApart = False
 			return False
 		before = self.window.rowsAbove()
 		self._reachBack(wanted)
@@ -710,6 +727,7 @@ class FlowController(PanelOwner):
 			return rowsAbove > before
 		# Paid, or the document starts here. What was reached goes above the caret.
 		self._owedAbove = 0
+		self._owedApart = False
 		if rowsAbove <= 0:
 			return False
 		try:
@@ -1786,6 +1804,9 @@ class FlowController(PanelOwner):
 		:param forward: the direction to pan.
 		:return: whether the window moved.
 		"""
+		# Before the pan reads anything, since its fill would pay them and undo the pan.
+		self._owedAbove = 0
+		self._owedApart = False
 		with self.operation():
 			moved = self._panWithin(forward)
 		if not moved and forward and self.reconsiderEnd():
@@ -2152,6 +2173,8 @@ class FlowController(PanelOwner):
 		"""
 		self._placements.append(text)
 		del self._placements[:-8]
+		if self.live:
+			log.debug(f"BrlMultiline band: {text}")
 
 	def _windowIndex(self, blockId: "BlockId | None") -> int | None:
 		""":return: where a block sits in the window's list, or None if it is not in it."""
@@ -2201,6 +2224,10 @@ class FlowController(PanelOwner):
 		if self._panIsTheReadersChoice():
 			self._note(f"{why}: the reader panned here and has not moved, so nothing moved")
 			return False
+		if self.isCaretApart():
+			moved = self._endAboveTheCaret()
+			self._note(f"{why}: the caret's line is shown apart, so the band ends above it")
+			return moved
 		# The cursor's own row, not the block's first, for a block taller than the band.
 		row = self.cursorRow()
 		try:
@@ -2222,6 +2249,47 @@ class FlowController(PanelOwner):
 		if moved:
 			self.fill()
 		return moved
+
+	def isCaretApart(self) -> bool:
+		""":return: whether another segment shows the caret's line now. See `caretApart`."""
+		if self.caretApart is None:
+			return False
+		try:
+			return bool(self.caretApart())
+		except Exception:
+			log.debugWarning("Could not ask whether the caret's line is shown apart", exc_info=True)
+			return False
+
+	def _endAboveTheCaret(self) -> bool:
+		"""Place the window so its last row is the one above the caret's line.
+
+		Above the whole line, which a terminal pads and so wraps onto several rows. Where reading
+		back was refused before a band's worth of rows came back, what came is shown and the rest
+		is owed, as `_payWhatIsOwedAbove` pays it; where the document starts sooner, the band
+		starts with it.
+
+		:return: whether the window moved.
+		"""
+		# An operation of its own where the caller has none, or the budget the reading starts is
+		# never finished, and every later operation finds it spent.
+		with self.operation():
+			before = self.window.anchor
+			active = self.activeBlockId
+			wanted = self.window.numRows
+			try:
+				self.window.enterAt(active)
+				self._reachBack(wanted)
+				rowsAbove = self.window.rowsAbove()
+				if rowsAbove < wanted and self.window.edges[Edge.BEFORE] is EdgeState.DEFERRED:
+					self._owedAbove = wanted
+					self._owedApart = True
+				if rowsAbove > 0:
+					self.window.enterAt(active, contextRows=min(wanted, rowsAbove))
+			except LookupError:
+				log.debugWarning("Could not end the band above the caret", exc_info=True)
+				return False
+			self.fill()
+			return self.window.anchor != before
 
 	def _showTheWholeOfIt(self, blockId: "BlockId") -> bool:
 		"""Bring the rest of the block the cursor is in onto the band, where it fits.

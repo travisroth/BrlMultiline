@@ -46,12 +46,22 @@ class TestTheLayout(unittest.TestCase):
 		self.assertIsNone(band.size)
 		self.assertEqual(inputLine.size, 1)
 		self.assertIs(inputLine.show().terminal, terminal)
-		self.assertEqual(band.minRows, terminalLayout.BAND_ROWS)
+		self.assertTrue(band.caretApart)
 
 	def test_tooFewRowsForABandAndAnInputLineIsNoLayout(self):
 		terminal = FakeTerminal([""], 0)
 		self.assertIsNone(terminalLayout.layoutFor(terminal, Area(rows=2, columns=40)))
 		self.assertIsNone(terminalLayout.layoutFor(terminal, Area(rows=1, columns=80)))
+
+	def test_aNarrowDisplayGivesTheInputLineTwoRows(self):
+		"""A Monarch's 32 cells hold PowerShell's prompt with little room to type after it."""
+		terminal = FakeTerminal([""], 0)
+		layout = appLayout.parseLayout(terminalLayout.layoutFor(terminal, Area(rows=8, columns=32)))
+		inputLine = layout.segments[1]
+		self.assertEqual(inputLine.size, 2)
+		self.assertEqual(inputLine.show().width, 64)
+		self.assertIsNone(terminalLayout.layoutFor(terminal, Area(rows=3, columns=32)))
+		self.assertIsNotNone(terminalLayout.layoutFor(terminal, Area(rows=4, columns=32)))
 
 	def test_theTerminalOffersItAsTheFocus(self):
 		terminal = object.__new__(terminalReading.TerminalReading)
@@ -148,6 +158,65 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 			terminalReading.noteOutput(terminal)
 			terminalReading.stop()
 			self.assertFalse(terminalLayout.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+
+
+class TestTheBandAboveTheInputLine(unittest.TestCase):
+	"""The band ends above the caret's line while it follows the caret, not the review cursor."""
+
+	def band(self, apart=True, reviewing=False):
+		from brlMultiline.flowBand import FlowBand
+
+		band = object.__new__(FlowBand)
+		band.plugin = types.SimpleNamespace(appLayouts=types.SimpleNamespace(isCaretApart=lambda: apart))
+		control = types.SimpleNamespace(source=types.SimpleNamespace(isFollowingReview=lambda: reviewing))
+		return band, control
+
+	def test_followingTheCaretUnderTheLayout(self):
+		band, control = self.band()
+		self.assertTrue(band.isCaretApart(control))
+
+	def test_notWhileReadingAtTheReviewCursorElsewhere(self):
+		from brlMultiline import flowCursor
+
+		band, control = self.band(reviewing=True)
+		with mock.patch.object(flowCursor, "isReviewOnCaretLine", return_value=False):
+			self.assertFalse(band.isCaretApart(control))
+
+	def test_butWhereTheReviewCursorFollowedTheCaret(self):
+		"""After Enter, braille is still tethered to review, which NVDA moved to the new prompt."""
+		from brlMultiline import flowCursor
+
+		band, control = self.band(reviewing=True)
+		with mock.patch.object(flowCursor, "isReviewOnCaretLine", return_value=True):
+			self.assertTrue(band.isCaretApart(control))
+
+	def test_theReviewCursorOnTheCaretsLine(self):
+		from brlMultiline import flowCursor
+
+		class Line:
+			def __init__(self, start):
+				self.obj = terminal
+				self.start = start
+
+			def copy(self):
+				return Line(self.start)
+
+			def expand(self, unit):
+				pass
+
+			def compareEndPoints(self, other, which):
+				return self.start - other.start
+
+		terminal = types.SimpleNamespace(makeTextInfo=lambda position: Line(5))
+		with mock.patch.object(flowCursor, "reviewPosition", return_value=Line(5)):
+			self.assertTrue(flowCursor.isReviewOnCaretLine(terminal))
+		with mock.patch.object(flowCursor, "reviewPosition", return_value=Line(2)):
+			self.assertFalse(flowCursor.isReviewOnCaretLine(terminal))
+		self.assertFalse(flowCursor.isReviewOnCaretLine(types.SimpleNamespace()))
+
+	def test_notWithoutTheLayout(self):
+		band, control = self.band(apart=False)
+		self.assertFalse(band.isCaretApart(control))
 
 
 class TestReviewOfPhase5(unittest.TestCase):

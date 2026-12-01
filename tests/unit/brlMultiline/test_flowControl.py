@@ -2347,3 +2347,102 @@ class TestAnEditUnderACaretThatHasNotMoved(unittest.TestCase):
 		before = self.written(control)
 		control.followCursor()
 		self.assertEqual(self.written(control), before)
+
+
+class TestTheCaretsLineShownApart(unittest.TestCase):
+	"""A terminal's layout shows the caret's line below the band, which then ends above it."""
+
+	LINES = ["out 1", "out 2", "out 3", "out 4", "out 5", "out 6", "prompt"]
+
+	def apart(self, caretIndex=6, lines=None):
+		flow = controllerOver(lines or self.LINES, caretIndex=caretIndex, enter=False)
+		flow.caretApart = lambda: True
+		flow.enterAtCursor()
+		return flow
+
+	def test_enteringEndsTheBandOnTheLineAboveTheCaret(self):
+		self.assertEqual([row.strip() for row in rowTexts(self.apart())], ["out 3", "out 4", "out 5", "out 6"])
+
+	def test_followingTheCaretKeepsItBelow(self):
+		flow = self.apart()
+		flow.source.obj.caretIndex = 4
+		flow.followCursor()
+		self.assertEqual([row.strip() for row in rowTexts(flow)], ["out 1", "out 2", "out 3", "out 4"])
+
+	def test_withLittleAboveTheBandStartsAtTheTop(self):
+		flow = self.apart(caretIndex=2, lines=["out 1", "out 2", "prompt"])
+		self.assertEqual(rowTexts(flow)[0].strip(), "out 1")
+
+	def test_otherwiseTheCaretsLineIsShownAsAlways(self):
+		flow = controllerOver(self.LINES, caretIndex=6)
+		self.assertIn("prompt", [row.strip() for row in rowTexts(flow)])
+
+	def test_aHookThatRaisesIsTakenAsNo(self):
+		flow = controllerOver(self.LINES, caretIndex=6, enter=False)
+		flow.caretApart = lambda: 1 / 0
+		self.assertFalse(flow.isCaretApart())
+
+	def test_aWrappedCaretLineIsLeftOutWhole(self):
+		"""A terminal pads its lines, so the prompt wraps, and the caret is on a later row of it."""
+		lines = [*self.LINES[:-1], "prompt> typed text here"]
+		flow = controllerOver(lines, caretIndex=6, enter=False, live=True)
+		flow.source.obj.caretOffset = len(lines[-1]) - 1
+		flow.caretApart = lambda: True
+		flow.enterAtCursor()
+		rows = [row.strip() for row in rowTexts(flow)]
+		self.assertEqual(rows[-1], "out 6")
+		self.assertFalse(any(row.startswith("prompt") for row in rows))
+
+	def test_rowsRefusedAboveAreOwedAndThenShown(self):
+		budget = FetchBudget(maxBlocks=1, clock=FakeClock())
+		flow = controllerOver(self.LINES, caretIndex=6, enter=False, budget=budget)
+		flow.caretApart = lambda: True
+		flow.enterAtCursor()
+		self.assertEqual(flow._owedAbove, flow.window.numRows)
+		budget.maxBlocks = 100
+		budget.renew()
+		for _ in range(10):
+			if not flow._owedAbove:
+				break
+			flow.fill()
+		self.assertEqual([row.strip() for row in rowTexts(flow)], ["out 3", "out 4", "out 5", "out 6"])
+
+	def owing(self):
+		budget = FetchBudget(maxBlocks=1, clock=FakeClock())
+		lines = [f"out {number}" for number in range(1, 20)] + ["prompt"]
+		flow = controllerOver(lines, caretIndex=len(lines) - 1, enter=False, budget=budget)
+		apart = [True]
+		flow.caretApart = lambda: apart[0]
+		flow.enterAtCursor()
+		self.assertTrue(flow._owedAbove)
+		budget.maxBlocks = 100
+		budget.renew()
+		return flow, apart
+
+	def test_aPanIsNotUndoneByWhatWasOwed(self):
+		flow, _ = self.owing()
+		self.assertEqual([row.strip() for row in rowTexts(flow)][:2], ["out 19", "prompt"])
+		self.assertTrue(flow.panBack())
+		self.assertEqual([row.strip() for row in rowTexts(flow)], ["out 15", "out 16", "out 17", "out 18"])
+		for _ in range(5):
+			flow.fill()
+		self.assertEqual([row.strip() for row in rowTexts(flow)][0], "out 15")
+
+	def test_whatWasOwedIsDroppedOnceTheCaretsLineIsNotApart(self):
+		"""As when the reader reviews elsewhere: the band follows them, not the debt."""
+		flow, apart = self.owing()
+		apart[0] = False
+		before = rowTexts(flow)
+		flow.fill()
+		self.assertEqual(flow._owedAbove, 0)
+		self.assertEqual(rowTexts(flow)[: len(before)], before)
+
+	def test_followingTheCaretFromOutsideAnOperationLeavesTheBudgetFinished(self):
+		"""As the band does when it attaches a flow. A budget left active is never started again,
+		so every later pan would find it spent."""
+		budget = FetchBudget(clock=FakeClock())
+		flow = controllerOver(self.LINES, caretIndex=6, enter=False, budget=budget)
+		flow.enterAtCursor()
+		flow.caretApart = lambda: True
+		flow.syncToCursor()
+		self.assertFalse(budget.active)

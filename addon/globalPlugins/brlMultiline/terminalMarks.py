@@ -147,6 +147,9 @@ class Mark:
 	length: int = 0
 	"""How many lines the output had when the mark was made. Its end is looked for after them, so a
 	line of its own that looks like its footer, such as a printed prompt, does not end it."""
+	at: int | None = None
+	"""The line the output started on when the mark was made, or None for no limit. A terminal's
+	lines are added below and dropped from the top, so the mark is never found below it."""
 
 	@property
 	def isFromPrompt(self) -> bool:
@@ -702,6 +705,7 @@ class Pane:
 			footer,
 			inputAt,
 			len(body),
+			outputAt,
 		)
 
 	def placeAll(self, lines) -> list[Placed]:
@@ -709,9 +713,10 @@ class Pane:
 
 		A mark is where its lines above and its first lines of output both match. The newest is looked
 		for first, and each older one above where the newer was found, nearest it first, which tells
-		apart identical commands run one after another. Where more places match than there are marks
-		that look the same, such as where a transcript quotes them, those marks are not found rather
-		than guessed at. A mark not found is left out and the others are still looked for.
+		apart identical commands run one after another. A mark is never found below `Mark.at`, so a
+		copy printed later, such as a transcript quoting it, is not taken for it, and of the places
+		left the lowest is taken, since an identical run above it is older. A mark not found is left
+		out and the others are still looked for.
 
 		:param lines: all the terminal's lines.
 		:return: the marks found, oldest first.
@@ -721,16 +726,15 @@ class Pane:
 			if line:
 				where.setdefault(line, []).append(index)
 		places: dict[tuple, list[int]] = {}
-		alike = Counter((mark.context, mark.following) for mark in self.marks)
 		placed: list[Placed] = []
 		bound = len(lines) + 1
 		for mark in reversed(self.marks):
 			evidence = (mark.context, mark.following)
 			if evidence not in places:
 				places[evidence] = self._places(mark, lines, where)
-			alike[evidence] -= 1
-			candidates = [outputAt for outputAt in places[evidence] if outputAt < bound]
-			if not candidates or len(candidates) > alike[evidence] + 1:
+			limit = bound if mark.at is None else min(bound, mark.at + 1)
+			candidates = [outputAt for outputAt in places[evidence] if outputAt < limit]
+			if not candidates:
 				continue
 			outputAt = candidates[-1]
 			placed.append(Placed(mark, outputAt, outputAt + mark.promptOffset))

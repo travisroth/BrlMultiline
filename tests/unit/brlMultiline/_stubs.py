@@ -695,6 +695,7 @@ UNIT_PARAGRAPH = "paragraph"
 NEWLINE = chr(10)
 """What L{OffsetDocument} separates its lines with, spelled without an escape."""
 POSITION_SELECTION = "selection"
+POSITION_CARET = "caret"
 POSITION_FIRST = "first"
 
 
@@ -3277,6 +3278,7 @@ def installStubs() -> None:
 		UNIT_LINE=UNIT_LINE,
 		UNIT_PARAGRAPH=UNIT_PARAGRAPH,
 		POSITION_SELECTION=POSITION_SELECTION,
+		POSITION_CARET=POSITION_CARET,
 		POSITION_FIRST=POSITION_FIRST,
 		TextInfo=FakeTextInfo,
 		FieldCommand=FieldCommand,
