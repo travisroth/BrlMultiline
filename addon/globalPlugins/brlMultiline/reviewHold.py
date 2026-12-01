@@ -11,8 +11,8 @@ review cursor to the caret. So a reader reviewing output loses their place once 
 stops both while the reader is reading:
 
 1. A review move the reader makes under a review tether, in a terminal the flow band is showing,
-   starts it: a review command, a pan, a routing press. `noteReaderReviewMove` hears these from
-   `handleReviewMove`.
+   or under the terminal's layout, starts it: a review command, a pan, a routing press.
+   `noteReaderReviewMove` hears these from `handleReviewMove`.
 2. While it holds, `patches` keeps a caret move in the held terminal from changing the tether or
    moving the review cursor. See `isHolding`.
 3. Any gesture that is not reading ends it, so typing, or any other command, gives NVDA its caret
@@ -102,7 +102,7 @@ def noteReaderReviewMove(handler) -> None:
 	"""
 	global _held
 	obj = flowCursor.reviewObject() if flowCursor.isReviewing(handler) else None
-	if obj is not None and isTerminal(obj) and _isFlowing(obj):
+	if obj is not None and isTerminal(obj) and (_isFlowing(obj) or _isLaidOut(obj)):
 		if _held is not None and not isHolding(obj):
 			end()
 		if _held is None:
@@ -150,6 +150,29 @@ def _isFlowing(obj) -> bool:
 		return bool(read == obj)
 	except Exception:
 		return False
+
+
+def _isLaidOut(obj) -> bool:
+	""":return: whether the terminal's layout is up for this terminal, the focus. Its focus segment
+	may have no flow, as on a one row display beside a Monarch, where it shows NVDA's own review
+	line, and the hold is wanted there all the same."""
+	try:
+		if not _isTerminalLayoutUp():
+			return False
+		focus = api.getFocusObject()
+		return focus is obj or bool(focus == obj)
+	except Exception:
+		log.debugWarning("BrlMultiline: could not tell whether the terminal's layout is up", exc_info=True)
+		return False
+
+
+def _isTerminalLayoutUp() -> bool:
+	""":return: whether the app layout up is the terminal's."""
+	from . import getPlugin, terminalLayout
+
+	plugin = getPlugin()
+	host = getattr(plugin, "appLayouts", None) if plugin is not None else None
+	return host is not None and host.isUp and host.name == terminalLayout.LAYOUT_NAME
 
 
 def keepsTheHold(gesture) -> bool:
@@ -200,13 +223,7 @@ def _isTypingApart() -> bool:
 	""":return: whether the terminal's layout is up and the focus is the terminal held; False where
 	that cannot be told, so the hold ends as it does without the layout."""
 	try:
-		from . import getPlugin, terminalLayout
-
-		plugin = getPlugin()
-		host = getattr(plugin, "appLayouts", None) if plugin is not None else None
-		if host is None or not host.isUp or host.name != terminalLayout.LAYOUT_NAME:
-			return False
-		return isHolding(api.getFocusObject())
+		return _isTerminalLayoutUp() and isHolding(api.getFocusObject())
 	except Exception:
 		log.debugWarning("BrlMultiline: could not tell whether the terminal's layout is up", exc_info=True)
 		return False

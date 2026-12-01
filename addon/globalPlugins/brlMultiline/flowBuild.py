@@ -645,7 +645,9 @@ def buildController(
 	)
 	if atObject is not None:
 		notes.append(f"Arrived at a control: {describeObject(atObject)}")
-	renderer = FlowRenderer(handler, numCols=numCols, fillRows=False)
+	from .reviewHold import isTerminal
+
+	renderer = FlowRenderer(handler, numCols=numCols, fillRows=False, trimsPadding=isTerminal(target))
 	control = FlowController(
 		source,
 		renderer,

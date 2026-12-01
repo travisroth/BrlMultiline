@@ -64,7 +64,8 @@ def withoutBlankRowsAtTheEnd(rows: list, positions: list, region) -> tuple[list,
 
 	A terminal pads every line to its width with spaces, which would otherwise wrap onto rows
 	of nothing. Told by the text behind each cell. A row holding the cursor is kept, so a caret
-	in the padding has somewhere to be.
+	in the padding has somewhere to be, and so is one holding part of a selection, whose dots
+	are on spaces.
 
 	:param rows: the block's rows.
 	:param positions: the braille position each cell of each row stands for.
@@ -76,6 +77,13 @@ def withoutBlankRowsAtTheEnd(rows: list, positions: list, region) -> tuple[list,
 	if not text or not toRaw or not text[-1].isspace():
 		return rows, positions
 	cursor = getattr(region, "brailleCursorPos", None)
+	selectionStart = getattr(region, "brailleSelectionStart", None)
+	selectionEnd = getattr(region, "brailleSelectionEnd", None)
+	selected = (
+		range(selectionStart, selectionEnd)
+		if selectionStart is not None and selectionEnd is not None
+		else range(0)
+	)
 
 	def isSpace(position) -> bool:
 		if position == NO_POSITION:
@@ -88,7 +96,11 @@ def withoutBlankRowsAtTheEnd(rows: list, positions: list, region) -> tuple[list,
 	keep = len(rows)
 	while keep > 1:
 		place = positions[keep - 1]
-		if (cursor is not None and cursor in place) or not all(isSpace(position) for position in place):
+		if (
+			(cursor is not None and cursor in place)
+			or any(position in selected for position in place)
+			or not all(isSpace(position) for position in place)
+		):
 			break
 		keep -= 1
 	return rows[:keep], positions[:keep]
@@ -111,6 +123,7 @@ class FlowRenderer:
 		maxRows: int = CHUNK_ROWS,
 		indentPlan: IndentPlan = FLAT,
 		columnPlan: ColumnPlan = READING_ORDER,
+		trimsPadding: bool = False,
 	) -> None:
 		"""
 		:param handler: the real braille handler, which the layout buffer reads its
@@ -124,10 +137,13 @@ class FlowRenderer:
 		:param maxRows: how many rows of one block to hold at a time.
 		:param indentPlan: how a block's depth is drawn. The default draws nothing.
 		:param columnPlan: where a table row's columns go. The default is reading order.
+		:param trimsPadding: drop the rows at the end of a block that stand for nothing but
+			spaces, for a terminal, which pads its lines. See `withoutBlankRowsAtTheEnd`.
 		:raises ValueError: if the width is not positive.
 		"""
 		if numCols < 1:
 			raise ValueError(f"A band needs at least one cell, got {numCols}")
+		self.trimsPadding = trimsPadding
 		self.glyphTarget = None
 		"""The display this band's blocks are being drawn on, or None if none of them draws.
 
@@ -235,7 +251,7 @@ class FlowRenderer:
 		first = self._firstPrefix(block)
 		rest = self.indentPlan.continuationPrefixFor(block.depth)
 		rows, positions, more = self._indented(block, fromRow, first, rest)
-		if not more:
+		if self.trimsPadding and not more:
 			rows, positions = withoutBlankRowsAtTheEnd(rows, positions, block.region)
 		if not rows:
 			rows = [()]

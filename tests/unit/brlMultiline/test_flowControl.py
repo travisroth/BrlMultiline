@@ -2373,6 +2373,22 @@ class TestTheCaretsLineShownApart(unittest.TestCase):
 		flow = self.apart(caretIndex=2, lines=["out 1", "out 2", "prompt"])
 		self.assertEqual(rowTexts(flow)[0].strip(), "out 1")
 
+	def test_withTooLittleAboveTheRestIsBlankNotTheCaretsLine(self):
+		flow = self.apart(caretIndex=2, lines=["out 1", "out 2", "prompt", "", ""])
+		self.assertEqual([row.strip() for row in rowTexts(flow)], ["out 1", "out 2", "", ""])
+
+	def test_whileReadingBackIsShortTheCaretsLineIsNotShown(self):
+		budget = FetchBudget(maxBlocks=1, clock=FakeClock())
+		flow = controllerOver(self.LINES, caretIndex=6, enter=False, budget=budget)
+		flow.caretApart = lambda: True
+		flow.enterAtCursor()
+		self.assertNotIn("prompt", [row.strip() for row in rowTexts(flow)])
+
+	def test_aPanShowsTheCaretsLineAgain(self):
+		flow = self.apart(caretIndex=2, lines=["out 1", "out 2", "prompt", "after"])
+		flow.panForward()
+		self.assertIn("prompt", [row.strip() for row in rowTexts(flow)])
+
 	def test_otherwiseTheCaretsLineIsShownAsAlways(self):
 		flow = controllerOver(self.LINES, caretIndex=6)
 		self.assertIn("prompt", [row.strip() for row in rowTexts(flow)])
@@ -2421,7 +2437,7 @@ class TestTheCaretsLineShownApart(unittest.TestCase):
 
 	def test_aPanIsNotUndoneByWhatWasOwed(self):
 		flow, _ = self.owing()
-		self.assertEqual([row.strip() for row in rowTexts(flow)][:2], ["out 19", "prompt"])
+		self.assertEqual([row.strip() for row in rowTexts(flow)][:2], ["out 19", ""])
 		self.assertTrue(flow.panBack())
 		self.assertEqual([row.strip() for row in rowTexts(flow)], ["out 15", "out 16", "out 17", "out 18"])
 		for _ in range(5):
@@ -2451,13 +2467,45 @@ class TestTheCaretsLineShownApart(unittest.TestCase):
 class TestPaddedLines(unittest.TestCase):
 	"""A terminal pads every line to its width, which would wrap onto rows of nothing."""
 
+	LINES = ["out 1" + " " * 30, " " * 40, "out 2" + " " * 30]
+
+	def padded(self, lines, **kwargs):
+		flow = controllerOver(lines, numRows=4, enter=False, **kwargs)
+		flow.renderer.trimsPadding = True
+		flow.enterAtCursor()
+		return flow
+
 	def test_aPaddedLineTakesOnlyTheRowsItsTextNeeds(self):
-		flow = controllerOver(["out 1" + " " * 30, " " * 40, "out 2" + " " * 30], numRows=4)
+		flow = self.padded(self.LINES)
 		self.assertEqual([row.strip() for row in rowTexts(flow)], ["out 1", "", "out 2", ""])
+
+	def test_onlyWhereTheSourcePadsItsLines(self):
+		"""Spaces at the end of a block elsewhere may be meaningful, so they are kept."""
+		flow = controllerOver(self.LINES, numRows=4)
+		self.assertNotIn("out 2", [row.strip() for row in rowTexts(flow)])
 
 	def test_theCaretInThePaddingKeepsItsRow(self):
 		lines = ["p>" + " " * 30]
 		flow = controllerOver(lines, numRows=4, live=True, enter=False)
+		flow.renderer.trimsPadding = True
 		flow.source.obj.caretOffset = 20
 		flow.enterAtCursor()
 		self.assertEqual(flow.cursorRow(), 2)
+
+	def test_aSelectionInThePaddingKeepsItsRows(self):
+		from brlMultiline.flowRender import withoutBlankRowsAtTheEnd
+
+		region = types.SimpleNamespace(
+			rawText="ab" + " " * 14,
+			brailleToRawPos=list(range(16)),
+			brailleCursorPos=None,
+			brailleSelectionStart=9,
+			brailleSelectionEnd=11,
+		)
+		rows = [(1,) * 4, (0,) * 4, (0,) * 4, (0,) * 4]
+		positions = [tuple(range(start, start + 4)) for start in range(0, 16, 4)]
+		kept, _ = withoutBlankRowsAtTheEnd(rows, positions, region)
+		self.assertEqual(len(kept), 3)
+		region.brailleSelectionStart = region.brailleSelectionEnd = None
+		kept, _ = withoutBlankRowsAtTheEnd(rows, positions, region)
+		self.assertEqual(len(kept), 1)

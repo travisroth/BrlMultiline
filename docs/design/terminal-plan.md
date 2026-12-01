@@ -722,6 +722,32 @@ back.
    told by the text behind each cell, keeping the first and any row holding the cursor. See
    `flowRender.withoutBlankRowsAtTheEnd`.
 
+## Review of the Monarch fixes
+
+A review of 5161278 and b006d68 found five things, each now fixed and tested.
+
+1. **The hold beside a Monarch.** With the focus on a Focus 80, the layout's focus segment is
+   one row with no flow, so a review move did not start the hold, which asked only whether the
+   flow band showed the terminal. It now also starts where the terminal's layout is up for the
+   terminal with the focus, where the Focus 80 shows NVDA's own review line.
+2. **The prompt twice with little output.** Ending the window above the caret's line left the
+   rows below that line to draw it, where there was too little above to fill the band, or
+   reading back fell short. `FlowWindow.stopAt` now blanks the caret's line and every row after
+   it while the band ends above it, in the rows themselves, so routing and the text behind the
+   rows agree with what is drawn. Anything else that places the band releases it: a pan, a step,
+   following the caret where its line is not apart, entering afresh.
+3. **Padding trimmed everywhere.** The trimming ran for every block, and a row whose spaces
+   carried selection dots was dropped. It is now asked for by the renderer of a terminal's flow
+   (`FlowRenderer.trimsPadding`, from `flowBuild` by `reviewHold.isTerminal`), and a row holding
+   part of the selection is kept.
+4. **Marks after the scrollback rolls over.** With lines dropped from the top, a later copy can
+   lie above `Mark.at`, and the lowest place was taken. A place exactly at `at`, less the lines a
+   newer mark shows were dropped, is still taken, even with identical runs above. Otherwise,
+   with several places, none is: output not found rather than the wrong output.
+5. **Notifications that are not output.** Every UIA notification set the output-below mark. Only
+   Windows Terminal's `TerminalTextOutput` notifications now do; the others still let a waiting
+   Enter settle, and NVDA's own handling of them is unchanged.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already

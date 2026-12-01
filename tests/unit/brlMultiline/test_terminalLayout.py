@@ -151,6 +151,16 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 			terminalReading.noteOutput(terminal)
 			self.assertTrue(terminalLayout.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
 
+	def test_onlyWindowsTerminalsOutputNotificationsAreOutput(self):
+		terminal = object.__new__(terminalReading.TerminalReading)
+		terminal.windowHandle = 9
+		key = terminalReading.paneKey(terminal)
+		with mock.patch.object(reviewHold, "isHolding", return_value=True):
+			terminal.event_UIA_notification(displayString="3 results", activityId="SearchResults")
+			self.assertFalse(terminalLayout.hasOutputBelow(terminal, key))
+			terminal.event_UIA_notification(displayString="done", activityId="TerminalTextOutput")
+			self.assertTrue(terminalLayout.hasOutputBelow(terminal, key))
+
 	def test_stoppingForgetsIt(self):
 		terminal = object.__new__(terminalReading.TerminalReading)
 		terminal.windowHandle = 9

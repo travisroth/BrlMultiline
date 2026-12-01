@@ -391,6 +391,26 @@ class TestQuotedCopies(unittest.TestCase):
 		placed = [placed.promptAt for placed in shell.pane.placeAll(shell.lines)]
 		self.assertEqual(placed, [newest, shell.index(f"{PROMPT} dir")])
 
+	def test_aQuoteThatRollsAboveTheMarkIsNotTakenForIt(self):
+		"""A full scrollback drops a line for every line added, so a copy printed later can come to
+		lie above where the mark was made. With two places and neither where it was made, neither
+		is taken."""
+		shell = Shell(history=[f"line {number}" for number in range(20)])
+		shell.run("git status", ["On branch master", "nothing to commit"])
+		quote = shell.lines[-7:-1]
+		shell.lines.extend([*quote, "end of notes"])
+		del shell.lines[:12]
+		self.assertEqual(shell.pane.placeAll(shell.lines), [])
+		self.assertEqual(shell.pane.latest(shell.lines), (Outcome.NOT_FOUND, None))
+
+	def test_aMarkThatRolledAloneIsStillFound(self):
+		shell = Shell(history=[f"line {number}" for number in range(20)])
+		shell.run("git status", ["On branch master", "nothing to commit"])
+		shell.run("dir", ["a.txt"])
+		del shell.lines[:5]
+		placed = [placed.promptAt for placed in shell.pane.placeAll(shell.lines)]
+		self.assertEqual(placed, [shell.index(f"{PROMPT} git status"), shell.index(f"{PROMPT} dir")])
+
 	def test_identicalCommandsWithIdenticalOutputAreStillToldApart(self):
 		shell = Shell(history=["Windows PowerShell"])
 		for _ in range(6):

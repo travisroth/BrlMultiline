@@ -713,10 +713,12 @@ class Pane:
 
 		A mark is where its lines above and its first lines of output both match. The newest is looked
 		for first, and each older one above where the newer was found, nearest it first, which tells
-		apart identical commands run one after another. A mark is never found below `Mark.at`, so a
-		copy printed later, such as a transcript quoting it, is not taken for it, and of the places
-		left the lowest is taken, since an identical run above it is older. A mark not found is left
-		out and the others are still looked for.
+		apart identical commands run one after another. A mark is never found below `Mark.at`, less
+		the lines a newer mark shows were dropped from the top since, so a copy printed later, such
+		as a transcript quoting it, is not taken for it. Where the place is exactly there, it is
+		taken, even with identical runs above, which are older. Where it is not, lines have been
+		dropped since, and a later copy may have come to lie above it, so of several places none is
+		taken. A mark not found is left out and the others are still looked for.
 
 		:param lines: all the terminal's lines.
 		:return: the marks found, oldest first.
@@ -728,17 +730,21 @@ class Pane:
 		places: dict[tuple, list[int]] = {}
 		placed: list[Placed] = []
 		bound = len(lines) + 1
+		dropped = 0
 		for mark in reversed(self.marks):
 			evidence = (mark.context, mark.following)
 			if evidence not in places:
 				places[evidence] = self._places(mark, lines, where)
-			limit = bound if mark.at is None else min(bound, mark.at + 1)
+			ceiling = None if mark.at is None else mark.at - dropped
+			limit = bound if ceiling is None else min(bound, ceiling + 1)
 			candidates = [outputAt for outputAt in places[evidence] if outputAt < limit]
-			if not candidates:
+			if not candidates or (ceiling is not None and len(candidates) > 1 and candidates[-1] != ceiling):
 				continue
 			outputAt = candidates[-1]
 			placed.append(Placed(mark, outputAt, outputAt + mark.promptOffset))
 			bound = outputAt
+			if mark.at is not None:
+				dropped = mark.at - outputAt
 		placed.reverse()
 		return placed
 

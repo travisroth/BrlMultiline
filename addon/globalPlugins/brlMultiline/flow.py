@@ -506,6 +506,9 @@ class FlowWindow:
 
 		self.anchor: Anchor | None = None
 		self.edges: dict[Edge, EdgeState] = {Edge.BEFORE: EdgeState.OPEN, Edge.AFTER: EdgeState.OPEN}
+		self.stopAt: BlockId | None = None
+		"""A block shown elsewhere, whose rows and every row after it are blank, or None. Set
+		while the band ends above the caret's line; see `FlowController._endAboveTheCaret`."""
 
 	# Cache maintenance.
 
@@ -753,7 +756,27 @@ class FlowWindow:
 			edge = Edge.BEFORE if position < 0 else Edge.AFTER
 			kind = RowKind.BLANK if self.edges[edge] is EdgeState.END else RowKind.PENDING
 			visible.append(StreamRow(kind=kind))
+		stop = self._stopRow(visible)
+		if stop is not None:
+			visible[stop:] = [StreamRow(kind=RowKind.BLANK)] * (len(visible) - stop)
 		return visible
+
+	def _stopRow(self, visible: Sequence[StreamRow]) -> int | None:
+		""":return: the index of the first row of the `stopAt` block among `visible`, or None.
+
+		None too when a comparison fails, as it does once the document has gone, such as a closed
+		terminal tab: drawing every row is better than drawing none.
+		"""
+		if self.stopAt is None:
+			return None
+		content = [(index, row.blockId) for index, row in enumerate(visible) if row.kind is RowKind.CONTENT]
+		try:
+			found = findByIdentityFirst([blockId for _, blockId in content], self.stopAt)
+		except CallCancelled:
+			raise
+		except Exception:
+			return None
+		return None if found is None else content[found][0]
 
 	# Where the window is.
 

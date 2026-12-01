@@ -173,6 +173,27 @@ class TestBlankAndPendingRows(unittest.TestCase):
 		self.assertIsNone(cellSource(deferred, 8, 8))
 
 
+class TestStoppingShort(unittest.TestCase):
+	"""`stopAt` blanks a block and everything after it, and never fails the rows over it."""
+
+	def test_theStoppedBlockAndAfterAreBlank(self):
+		window = windowWith(4, [block("a"), block("b"), block("c")])
+		window.stopAt = window.blocks[1].blockId
+		self.assertEqual(visibleNames(window), ["a0", "blank", "blank", "blank"])
+
+	def test_aFailingComparisonDrawsEveryRow(self):
+		# A closed terminal tab's bookmarks raise when compared.
+		class Gone:
+			def __eq__(self, other):
+				raise OSError("The parameter is incorrect.")
+
+			__hash__ = None
+
+		window = windowWith(4, [block("a"), block("b")])
+		window.stopAt = BlockId(generation=1, bookmark=Gone(), unit="line")
+		self.assertEqual(visibleNames(window), ["a0", "b0", "blank", "blank"])
+
+
 class TestGapRows(unittest.TestCase):
 	"""A gap belongs to a block rather than being one of its rows, so it cannot be anchored."""
 

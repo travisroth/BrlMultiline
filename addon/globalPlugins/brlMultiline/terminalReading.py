@@ -432,6 +432,11 @@ def noteSubmission(obj) -> None:
 	_restart("giveUp", obj, OUTPUT_GIVE_UP_MS, settle, True)
 
 
+OUTPUT_ACTIVITY = "TerminalTextOutput"
+"""The activity id Windows Terminal gives the notifications that carry its output, as against
+others it raises, such as search results."""
+
+
 def noteOutput(obj) -> None:
 	"""Output arrived: note it for the input line where the reader's place is held, and judge the
 	waiting Enter once things have stopped changing."""
@@ -682,4 +687,7 @@ class TerminalReading(NVDAObject):
 		handler = getattr(super(), "event_UIA_notification", None)
 		if handler is not None:
 			handler(**kwargs)
-		noteOutput(self)
+		if kwargs.get("activityId") == OUTPUT_ACTIVITY:
+			noteOutput(self)
+		else:
+			_awaitSettle(self)

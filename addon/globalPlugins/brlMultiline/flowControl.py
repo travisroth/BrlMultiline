@@ -389,6 +389,7 @@ class FlowController(PanelOwner):
 		"""
 		# Whatever was owed was owed by the band being replaced here.
 		self._owedAbove = 0
+		self.window.stopAt = None
 		result = self.source.blockAtCursor(atObject)
 		self.lastResult = result
 		if result.kind is not ResultKind.BLOCK or result.block is None:
@@ -481,6 +482,7 @@ class FlowController(PanelOwner):
 
 		:return: whether anything is now on the display.
 		"""
+		self.window.stopAt = None
 		if place.position is not None:
 			return self.enterAtPosition(place.position)
 		if place.row is not None:
@@ -1636,6 +1638,7 @@ class FlowController(PanelOwner):
 		:param forward: True to move on, False to move back.
 		:return: whether the window moved.
 		"""
+		self.window.stopAt = None
 		with self.operation():
 			edge = Edge.AFTER if forward else Edge.BEFORE
 			for _ in range(2):
@@ -1804,9 +1807,11 @@ class FlowController(PanelOwner):
 		:param forward: the direction to pan.
 		:return: whether the window moved.
 		"""
-		# Before the pan reads anything, since its fill would pay them and undo the pan.
+		# Before the pan reads anything, since its fill would pay them and undo the pan. The
+		# reader may pan onto the caret's line, so it is shown again.
 		self._owedAbove = 0
 		self._owedApart = False
+		self.window.stopAt = None
 		with self.operation():
 			moved = self._panWithin(forward)
 		if not moved and forward and self.reconsiderEnd():
@@ -1853,6 +1858,7 @@ class FlowController(PanelOwner):
 		:param forward: True for the next block, False for the previous.
 		:return: whether the cursor moved.
 		"""
+		self.window.stopAt = None
 		with self.operation():
 			return self._stepBlock(forward)
 
@@ -2125,6 +2131,7 @@ class FlowController(PanelOwner):
 		:param blockId: the block to start from.
 		:return: whether the window moved.
 		"""
+		self.window.stopAt = None
 		try:
 			self.window.enterAt(blockId)
 		except LookupError:
@@ -2228,6 +2235,7 @@ class FlowController(PanelOwner):
 			moved = self._endAboveTheCaret()
 			self._note(f"{why}: the caret's line is shown apart, so the band ends above it")
 			return moved
+		self.window.stopAt = None
 		# The cursor's own row, not the block's first, for a block taller than the band.
 		row = self.cursorRow()
 		try:
@@ -2266,7 +2274,8 @@ class FlowController(PanelOwner):
 		Above the whole line, which a terminal pads and so wraps onto several rows. Where reading
 		back was refused before a band's worth of rows came back, what came is shown and the rest
 		is owed, as `_payWhatIsOwedAbove` pays it; where the document starts sooner, the band
-		starts with it.
+		starts with it. Either way the caret's line and what follows it are left blank, through
+		`FlowWindow.stopAt`, until something else places the band.
 
 		:return: whether the window moved.
 		"""
@@ -2285,6 +2294,7 @@ class FlowController(PanelOwner):
 					self._owedApart = True
 				if rowsAbove > 0:
 					self.window.enterAt(active, contextRows=min(wanted, rowsAbove))
+				self.window.stopAt = active
 			except LookupError:
 				log.debugWarning("Could not end the band above the caret", exc_info=True)
 				return False

@@ -117,6 +117,26 @@ class TestStartingAndEndingTheHold(HoldCleared):
 			reviewHold.noteReaderReviewMove(None)
 		self.assertIsNone(reviewHold.held())
 
+	def test_theTerminalsLayoutHoldsWithoutAFlow(self):
+		"""The focus on a Focus 80 beside a Monarch: the layout's focus segment is one row, with
+		NVDA's own review line and no flow, and the hold is wanted there all the same."""
+		with (
+			mock.patch.object(reviewHold, "_isFlowing", return_value=False),
+			mock.patch.object(reviewHold, "_isTerminalLayoutUp", return_value=True),
+			mock.patch.object(reviewHold.api, "getFocusObject", return_value=self.terminal),
+		):
+			reviewHold.noteReaderReviewMove(None)
+		self.assertTrue(reviewHold.isHolding(self.terminal))
+
+	def test_theLayoutForAnotherFocusDoesNotHold(self):
+		with (
+			mock.patch.object(reviewHold, "_isFlowing", return_value=False),
+			mock.patch.object(reviewHold, "_isTerminalLayoutUp", return_value=True),
+			mock.patch.object(reviewHold.api, "getFocusObject", return_value=object()),
+		):
+			reviewHold.noteReaderReviewMove(None)
+		self.assertIsNone(reviewHold.held())
+
 	def test_aReviewMoveLeftOnAFocusTetherDoesNotHold(self):
 		reviewHold.noteReaderReviewMove(None)
 		with mock.patch.object(reviewHold.flowCursor, "isReviewing", return_value=False):
