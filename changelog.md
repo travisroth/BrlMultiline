@@ -1,5 +1,93 @@
 # Changelog
 
+## Unreleased
+
+Added:
+
+- **The flow follows the review cursor.** With braille tethered to review, the flow now reads at
+  the review cursor instead of the caret, so NVDA's review commands by line, word and character
+  move the band as the arrow keys do in browse mode. Panning and stepping take the review cursor
+  with them, and routing moves it to the cell pressed, moving the caret too only where NVDA's
+  "move system caret when routing review cursor" setting says so. Where a flow cannot read the
+  review cursor, as in screen review, the band's rows show NVDA's own review.
+
+- **Reading a terminal.** Windows Terminal, the console and PuTTY get commands of their own:
+  - NVDA+Alt+B opens everything the terminal holds in browse mode, where output arriving does
+    not move it. Each command's line is a heading, and so is each turn in a chat program such as
+    Claude Code.
+  - NVDA+Alt+Shift+B opens the latest output alone.
+  - NVDA+Alt+O moves the review cursor to where the latest output starts; pressed twice, to the
+    line Enter was pressed on. It says "Still waiting for output", "No output" or "Output not
+    found" rather than guess.
+  - NVDA+Alt+Page Up and Page Down move between commands, and NVDA+Alt+Shift+O goes from a
+    command's line to its output.
+
+  Commands are found by watching Enter, and by the reader's prompt, which is learned after a
+  couple of commands where it is not a familiar shape.
+
+- **Your place held in a terminal.** Once you review output, pan or route in a terminal, output
+  that keeps arriving no longer pulls the review cursor and the display back to the prompt. Any
+  key that is not reading gives the display back. If you tethered braille to review yourself,
+  with NVDA+Control+T, typing keeps your place too, and Enter gives it back. This works on a
+  single-line display as well.
+
+- **A terminal's layout.** With "Let applications arrange this display" on, a terminal on a
+  display of three rows or more shows its output in the rows above and the line you are typing
+  on at the bottom, two rows on a display narrower than 40 cells such as a Monarch. While you are
+  not reviewing, the output ends just above your prompt, as the screen shows it, so the prompt
+  is not shown twice, and a blank line takes one row. When output arrives below a place you are
+  holding, the last cell of the input line shows dots 3, 6, 7 and 8. Spread across a Monarch and
+  a Focus 80, the output goes on the Monarch and the input line on the Focus 80, whichever holds
+  the focus.
+
+- **Rows on one line in list views and worksheets.** "Table: Toggle showing the table's rows on
+  one line" now works in list views such as File Explorer's Details view, Outlook's message list
+  and classic lists, and on Excel worksheets, not only in browse mode tables. A worksheet's row is
+  read in one call and leaves out hidden columns; a row too wide to read whole shows the 64 cells
+  around yours, and panning carries on along the row.
+
+- **App layouts may say their focus part needs rows.** For add-on authors: a focus segment may
+  set `"needsRows": True`, and a spread layout tells the app module each display's rows and cells
+  in `area.displays`. See the readme.
+
+Changed:
+
+- **Panning out of a table laid out in columns.** Panning at a table's first or last row now
+  leaves the table, as the arrow keys do. "Keep panning inside a table laid out in columns" in the
+  flow settings keeps the old behaviour.
+
+- **App layouts kept on a one-row display.** With "Spread app layouts across combined displays"
+  off, a layout now stays on the display holding the focus even when that display has one row,
+  such as a Focus 80 beside a Monarch, and the Monarch keeps your own arrangement. Before, such a
+  layout was always split. To keep Teams' history or Outlook's reading pane on the Monarch with
+  the focus on the Focus 80, turn spreading on, in the application's profile if you like. The
+  command that turns spreading over now takes effect at once, even with no layout up.
+
+- **Flash messages stay on the display you chose for the focus,** with messages set to follow the
+  focus, even when an application's layout puts its main part on another display.
+
+- **Faster tables in browse mode.** A table's sampled rows are measured from one snapshot,
+  about ten times faster on a watchlist in Chrome, and at most 160 characters of a cell are
+  measured, so a huge cell no longer slows a table down.
+
+Fixed:
+
+- **A table row taller than the band** can now be panned through to its end, rather than only
+  its first four rows.
+
+- **A column named after a nested table's header,** such as a column headed "Details" named
+  "Qty", now takes its own table's header.
+
+- **A header in a column drawn without capital signs** no longer asks for room it does not use,
+  which could push another column onto the next page.
+
+- **A cancelled read in a table** shows NVDA's own line for that moment, or leaves you where you
+  were when panning, rather than a row of empty cells or a jump to the next row.
+
+- **A key bound to a display that is not connected** no longer scrolls the display holding the
+  focus in its place, and a reopened Monarch is no longer reported available before it takes a
+  write.
+
 ## 2026.3.3
 
 Added:
