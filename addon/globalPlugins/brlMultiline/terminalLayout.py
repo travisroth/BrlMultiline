@@ -42,10 +42,22 @@ def layoutFor(terminal, display) -> dict | None:
 	:param display: the room offered, an `appLayout.DisplayArea`.
 	:return: the layout, or None on a display with too few rows for a band and an input line.
 	"""
-	rows = inputRows(display.columns)
-	if display.rows < BAND_ROWS + rows:
-		return None
-	line = InputLine(terminal, display.columns * rows)
+	split = getattr(display, "displays", ())
+	if split:
+		# The band takes a display of its own, the taller where the focus display is one row,
+		# and the input line the whole of the other, whatever size it asks for.
+		(focusRows, focusColumns), (otherRows, otherColumns) = split
+		swapped = focusRows == 1 and otherRows > 1
+		if (otherRows if swapped else focusRows) < BAND_ROWS:
+			return None
+		rows = 1
+		width = focusColumns if swapped else otherColumns * otherRows
+	else:
+		rows = inputRows(display.columns)
+		if display.rows < BAND_ROWS + rows:
+			return None
+		width = display.columns * rows
+	line = InputLine(terminal, width)
 	return {
 		"name": LAYOUT_NAME,
 		"segments": [
@@ -100,7 +112,8 @@ class InputLine:
 
 	def __init__(self, terminal, width: int) -> None:
 		"""
-		:param width: the cells of the input line's segment, across all its rows.
+		:param width: the cells of the input line's segment, across all its rows, as planned. The
+			segment it is drawn in answers instead where it can; see `InputLineRegion.cells`.
 		"""
 		self.terminal = terminal
 		self.width = width
@@ -170,9 +183,20 @@ class InputLineRegion(TextInfoRegion):
 			self.brailleCells, self.brailleToRawPos = withMarkAtEnd(
 				list(self.brailleCells),
 				list(self.brailleToRawPos),
-				self.width,
+				self.cells(),
 				len(self.rawText),
 			)
+
+	def cells(self) -> int:
+		""":return: the cells of the segment the line is drawn in, across all its rows, or the
+		planned `width` where that segment cannot be found."""
+		try:
+			import braille
+
+			segment = braille.handler.mainBuffer.segmentForKey(self.targetSegment)
+			return segment.rect.numRows * segment.rect.numCols
+		except Exception:
+			return self.width
 
 	def routesAt(self, braillePos: int) -> bool:
 		""":return: whether a press on a cell goes anywhere. See `monitorRouting.ROUTES_AT_METHOD`."""

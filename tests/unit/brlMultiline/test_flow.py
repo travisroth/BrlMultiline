@@ -194,6 +194,31 @@ class TestStoppingShort(unittest.TestCase):
 		self.assertEqual(visibleNames(window), ["a0", "b0", "blank", "blank"])
 
 
+class TestComparingBlocks(unittest.TestCase):
+	def test_aCancelledComparisonIsNotTheSame(self):
+		from flow import CallCancelled, isSameBlock
+
+		class Cancelled:
+			def __eq__(self, other):
+				raise CallCancelled()
+
+			__hash__ = None
+
+		self.assertFalse(isSameBlock(blockId("a"), BlockId(generation=1, bookmark=Cancelled(), unit="line")))
+
+	def test_theSameObjectIsNeverAsked(self):
+		from flow import isSameBlock
+
+		class Asked:
+			def __eq__(self, other):
+				raise AssertionError("asked")
+
+			__hash__ = None
+
+		same = BlockId(generation=1, bookmark=Asked(), unit="line")
+		self.assertTrue(isSameBlock(same, same))
+
+
 class TestGapRows(unittest.TestCase):
 	"""A gap belongs to a block rather than being one of its rows, so it cannot be anchored."""
 

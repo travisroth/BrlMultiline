@@ -88,6 +88,11 @@ class DisplayArea(NamedTuple):
 	"""Cells across the free area. On displays of different widths driven as one, the
 	narrowest of those the area reaches, so nothing planned for it is wider than a row."""
 
+	displays: tuple[tuple[int, int], ...] = ()
+	"""Split across displays, the rows and cells of the focus display, then of the one the
+	other segments go on; empty otherwise. A focus segment that L{LayoutSegment.needsRows}
+	takes the second instead where the first is one row and the second has more."""
+
 
 class Band(NamedTuple):
 	"""One physical display's rows, as placement needs them."""
@@ -424,7 +429,10 @@ def displayArea(
 	if plan.isSplit:
 		rows = plan.focusBand.numRows + plan.otherBand.numRows
 		columns = min(plan.focusBand.numCols, plan.otherBand.numCols, area.numCols)
-		return DisplayArea(rows=rows, columns=columns)
+		displays = tuple(
+			(band.numRows, min(band.numCols, area.numCols)) for band in (plan.focusBand, plan.otherBand)
+		)
+		return DisplayArea(rows=rows, columns=columns, displays=displays)
 	area = plan.area
 	if area.numRows == 1:
 		return DisplayArea(rows=1, columns=area.numCols)

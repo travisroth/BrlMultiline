@@ -42,6 +42,9 @@ FOLLOWING_LINES = 1
 FOOTER_LINES = 20
 """How many of the lines after its output a mark keeps, from the first."""
 
+TOP_LINES = 3
+"""How many of the terminal's first lines a mark keeps, to tell whether any were dropped since."""
+
 ENTER_KEYS = frozenset({"enter", "numpadenter"})
 SUBMITTING_SCRIPTS = frozenset({"script_flush_queuedChars"})
 """The commands an Enter in a terminal may have and still be a submission: NVDA's own, which sends
@@ -150,6 +153,9 @@ class Mark:
 	at: int | None = None
 	"""The line the output started on when the mark was made, or None for no limit. A terminal's
 	lines are added below and dropped from the top, so the mark is never found below it."""
+	top: tuple[str, ...] = ()
+	"""The terminal's first lines when the mark was made. While they are its first lines still,
+	none have been dropped since, and `at` is where the mark is."""
 
 	@property
 	def isFromPrompt(self) -> bool:
@@ -706,6 +712,7 @@ class Pane:
 			inputAt,
 			len(body),
 			outputAt,
+			tuple(lines[:TOP_LINES]),
 		)
 
 	def placeAll(self, lines) -> list[Placed]:
@@ -716,8 +723,9 @@ class Pane:
 		apart identical commands run one after another. A mark is never found below `Mark.at`, less
 		the lines a newer mark shows were dropped from the top since, so a copy printed later, such
 		as a transcript quoting it, is not taken for it. Where the place is exactly there, it is
-		taken, even with identical runs above, which are older. Where it is not, lines have been
-		dropped since, and a later copy may have come to lie above it, so of several places none is
+		taken, even with identical runs above, which are older, but only where it is known how
+		many lines were dropped: none, by `Mark.top`, or as many as a newer mark found shows.
+		Otherwise a later copy may have come to lie exactly there, so of several places none is
 		taken. A mark not found is left out and the others are still looked for.
 
 		:param lines: all the terminal's lines.
@@ -731,6 +739,7 @@ class Pane:
 		placed: list[Placed] = []
 		bound = len(lines) + 1
 		dropped = 0
+		isDropMeasured = False
 		for mark in reversed(self.marks):
 			evidence = (mark.context, mark.following)
 			if evidence not in places:
@@ -738,15 +747,26 @@ class Pane:
 			ceiling = None if mark.at is None else mark.at - dropped
 			limit = bound if ceiling is None else min(bound, ceiling + 1)
 			candidates = [outputAt for outputAt in places[evidence] if outputAt < limit]
-			if not candidates or (ceiling is not None and len(candidates) > 1 and candidates[-1] != ceiling):
+			if not candidates:
 				continue
+			if ceiling is not None and len(candidates) > 1:
+				isKnown = isDropMeasured or self._isUnshifted(mark, lines)
+				if not isKnown or candidates[-1] != ceiling:
+					continue
 			outputAt = candidates[-1]
 			placed.append(Placed(mark, outputAt, outputAt + mark.promptOffset))
 			bound = outputAt
 			if mark.at is not None:
 				dropped = mark.at - outputAt
+				isDropMeasured = True
 		placed.reverse()
 		return placed
+
+	@staticmethod
+	def _isUnshifted(mark: Mark, lines) -> bool:
+		""":return: whether the terminal still starts with the lines it started with when the mark
+		was made, some of them with text, so none have been dropped since."""
+		return any(mark.top) and tuple(lines[: len(mark.top)]) == mark.top
 
 	@staticmethod
 	def _places(mark: Mark, lines, where: dict[str, list[int]]) -> list[int]:

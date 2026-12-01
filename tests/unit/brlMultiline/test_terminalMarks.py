@@ -403,6 +403,19 @@ class TestQuotedCopies(unittest.TestCase):
 		self.assertEqual(shell.pane.placeAll(shell.lines), [])
 		self.assertEqual(shell.pane.latest(shell.lines), (Outcome.NOT_FOUND, None))
 
+	def test_aQuoteThatRollsOntoTheMarksLineIsNotTakenForIt(self):
+		"""Rolled so the later copy lies exactly where the mark was made, with nothing to say how
+		many lines were dropped: neither place is taken."""
+		shell = Shell(history=[f"line {number}" for number in range(20)])
+		shell.run("git status", ["On branch master", "nothing to commit"])
+		madeAt = shell.pane.marks[-1].at
+		quote = shell.lines[-7:-1]
+		shell.lines.extend([*quote, "end of notes"])
+		copyAt = [index for index, line in enumerate(shell.lines) if line == "On branch master"][-1]
+		del shell.lines[: copyAt - madeAt]
+		self.assertEqual(shell.lines[madeAt], "On branch master")
+		self.assertEqual(shell.pane.placeAll(shell.lines), [])
+
 	def test_aMarkThatRolledAloneIsStillFound(self):
 		shell = Shell(history=[f"line {number}" for number in range(20)])
 		shell.run("git status", ["On branch master", "nothing to commit"])

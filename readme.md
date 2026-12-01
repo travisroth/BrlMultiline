@@ -2014,7 +2014,11 @@ def brlMultilineLayout(self, focus, area):
 2. `area` has `rows` and `columns`: the free run of the display the focus is in, holding no
    pinned object. With more than one row, segments run top to bottom and sizes are rows. With one row, as on a Focus
    80, segments run left to right and sizes are cells. Several displays driven as one are one
-   tall display here, and `columns` is the narrowest of them.
+   tall display here, and `columns` is the narrowest of them. When the layout is spread across
+   displays, `area.displays` also gives the `(rows, columns)` of the focus display and then of the
+   display your other segments go on; otherwise it is empty. The focus segment takes the whole
+   of its display, and the others share theirs, so a layout that needs to know what each part
+   gets can read it there.
 3. `name` identifies the layout. The same name and segment sizes for the next focus keep the
    layout where it is, with the functions of the new answer.
 4. Each segment has `show`, which is `"focus"` for the segment that follows the focus, an object

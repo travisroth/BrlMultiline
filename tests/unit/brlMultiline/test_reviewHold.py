@@ -118,6 +118,29 @@ class TestStartingAndEndingTheHold(HoldCleared):
 			reviewHold.noteReaderReviewMove(None)
 		self.assertTrue(reviewHold.isHolding(self.terminal))
 
+	def test_brailleTurnedOffDoesNotHold(self):
+		"""NVDA's review move returns at once with braille off, and the tether still reads review."""
+		reviewHold.noteReaderReviewMove(types.SimpleNamespace(enabled=False))
+		self.assertIsNone(reviewHold.held())
+
+	def test_speechOnTheDisplayDoesNotHold(self):
+		with mock.patch.object(reviewHold.bmConfig, "isSpeechOutputMode", return_value=True):
+			reviewHold.noteReaderReviewMove(None)
+		self.assertIsNone(reviewHold.held())
+
+	def test_brailleTurnedOffEndsAHold(self):
+		reviewHold.noteReaderReviewMove(None)
+		self.assertTrue(reviewHold.isHolding(self.terminal))
+		with mock.patch("braille.handler", types.SimpleNamespace(enabled=False), create=True):
+			self.assertFalse(reviewHold.isHolding(self.terminal))
+		self.assertIsNone(reviewHold.held())
+
+	def test_speechOnTheDisplayEndsAHold(self):
+		reviewHold.noteReaderReviewMove(None)
+		with mock.patch.object(reviewHold.bmConfig, "isSpeechOutputMode", return_value=True):
+			self.assertFalse(reviewHold.isHolding(self.terminal))
+		self.assertIsNone(reviewHold.held())
+
 	def test_aReviewMoveLeftOnAFocusTetherDoesNotHold(self):
 		reviewHold.noteReaderReviewMove(None)
 		with mock.patch.object(reviewHold.flowCursor, "isReviewing", return_value=False):

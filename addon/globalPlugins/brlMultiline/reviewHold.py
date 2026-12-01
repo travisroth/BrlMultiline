@@ -21,7 +21,8 @@ stops both while the reader is reading:
    terminal's layout shows the input line apart from the band, or the reader tethered braille to
    review themselves, typing keeps it, and Enter ends it; see `keepsTheHoldWhileTyping`.
 
-The hold is a braille one: under a focus tether NVDA's own behaviour stands.
+The hold is a braille one: under a focus tether NVDA's own behaviour stands, and with braille
+off or showing speech it neither starts nor holds; see `isBrailleInUse`.
 
 See docs/design/review-flow-plan.md, decision 8.
 """
@@ -31,7 +32,7 @@ from logHandler import log
 import api
 import wx
 
-from . import flowCursor, terminalMarks
+from . import bmConfig, flowCursor, terminalMarks
 
 READING_PREFIXES = ("review_", "navigatorObject_", "scroll", "flowPanLines")
 """What a reading command's script is named, without `script_`: NVDA's review and object navigation
@@ -66,9 +67,13 @@ _held = None
 
 
 def isHolding(obj) -> bool:
-	""":return: whether the hold is on, over this object."""
+	""":return: whether the hold is on, over this object. Braille turned off or set to show speech
+	ends it, since the tether it keeps is then NVDA's to ignore."""
 	held = _held
 	if held is None or obj is None:
+		return False
+	if not isBrailleInUse():
+		end()
 		return False
 	if obj is held:
 		return True
@@ -102,6 +107,9 @@ def noteReaderReviewMove(handler) -> None:
 	:param handler: NVDA's braille handler, after it has answered the move.
 	"""
 	global _held
+	if not isBrailleInUse(handler):
+		end()
+		return
 	obj = flowCursor.reviewObject() if flowCursor.isReviewing(handler) else None
 	if obj is not None and isTerminal(obj):
 		if _held is not None and not isHolding(obj):
@@ -111,6 +119,22 @@ def noteReaderReviewMove(handler) -> None:
 		_held = obj
 	else:
 		end()
+
+
+def isBrailleInUse(handler=None) -> bool:
+	""":return: whether braille follows the cursors: on, and not showing speech. NVDA's own
+	`handleReviewMove` returns at once otherwise, yet the tether it leaves set still reads as
+	review, so the hold asks this rather than the tether alone.
+
+	:param handler: NVDA's braille handler, or None for `braille.handler`.
+	"""
+	if handler is None:
+		import braille
+
+		handler = getattr(braille, "handler", None)
+	if handler is not None and not getattr(handler, "enabled", True):
+		return False
+	return not bmConfig.isSpeechOutputMode()
 
 
 def isTerminal(obj) -> bool:

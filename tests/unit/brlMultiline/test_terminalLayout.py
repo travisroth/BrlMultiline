@@ -78,6 +78,40 @@ class TestTheLayout(unittest.TestCase):
 		self.assertEqual(inputLine.windowHandle, 7)
 
 
+class TestTheLayoutSplitAcrossDisplays(unittest.TestCase):
+	"""Spread across a Monarch and a Focus 80: the input line takes a display of its own."""
+
+	def layout(self, displays):
+		rows = sum(each[0] for each in displays)
+		columns = min(each[1] for each in displays)
+		area = appLayout.DisplayArea(rows=rows, columns=columns, displays=displays)
+		return terminalLayout.layoutFor(FakeTerminal([""], 0), area)
+
+	def test_withTheFocusOnTheFocus80TheInputLineIsItsWholeRow(self):
+		layout = appLayout.parseLayout(self.layout(((1, 80), (8, 32))))
+		self.assertEqual(layout.segments[1].show().width, 80)
+
+	def test_twoMonarchRowsAreEnoughForTheBand(self):
+		self.assertIsNotNone(self.layout(((1, 80), (2, 32))))
+
+	def test_oneRowEachIsNot(self):
+		self.assertIsNone(self.layout(((1, 80), (1, 80))))
+
+	def test_withTheFocusOnTheMonarchTheInputLineIsTheWholeFocus80(self):
+		layout = appLayout.parseLayout(self.layout(((8, 32), (1, 80))))
+		self.assertEqual(layout.segments[1].show().width, 80)
+
+	def test_itIsPlacedWhereItWasPlanned(self):
+		"""The plan and the placement agree on the input line's display."""
+		bands = [appLayout.Band(0, 8, 32), appLayout.Band(8, 1, 80)]
+		area = appLayout.SegmentRect(0, 0, 9, 80)
+		focus = appLayout.SegmentRect(8, 0, 1, 80)
+		offered = appLayout.displayArea(area, bands, focus, spread=True)
+		layout = appLayout.parseLayout(terminalLayout.layoutFor(FakeTerminal([""], 0), offered))
+		rects = appLayout.placeSegments(layout, area, bands, focus, spread=True)
+		self.assertEqual(rects[1].numRows * rects[1].numCols, layout.segments[1].show().width)
+
+
 class TestTheInputLine(unittest.TestCase):
 	def setUp(self):
 		terminalLayout.forget()
@@ -118,6 +152,21 @@ class TestTheInputLine(unittest.TestCase):
 		self.assertEqual(region.brailleCells[-1], terminalLayout.OUTPUT_BELOW_CELL)
 		self.assertEqual(region.brailleCells[len(region.rawText) : -1], [0] * (19 - len(region.rawText)))
 		self.assertEqual(len(region.brailleToRawPos), len(region.brailleCells))
+
+	def test_theMarkIsAtTheEndOfTheSegmentItIsDrawnIn(self):
+		"""Planned as two rows of a Monarch, placed as the whole of a Focus 80."""
+		self.holding = True
+		terminalLayout.noteOutput(self.terminal, "pane")
+		segment = types.SimpleNamespace(rect=types.SimpleNamespace(numRows=1, numCols=80))
+		buffer = types.SimpleNamespace(segmentForKey=lambda key: segment if key == "appLayout.1" else None)
+		monitor = objectMonitor.ObjectMonitor(terminalLayout.InputLine(self.terminal, 64), "appLayout.1")
+		with (
+			mock.patch.object(terminalReading, "paneKey", return_value="pane"),
+			mock.patch("braille.handler", types.SimpleNamespace(mainBuffer=buffer), create=True),
+		):
+			(region,) = monitor.buildRegions()
+		self.assertEqual(len(region.brailleCells), 80)
+		self.assertEqual(region.brailleCells[-1], terminalLayout.OUTPUT_BELOW_CELL)
 
 	def test_noMarkWithoutOutputOrWithoutTheHold(self):
 		with mock.patch.object(terminalReading, "paneKey", return_value="pane"):

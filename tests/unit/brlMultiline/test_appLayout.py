@@ -457,7 +457,11 @@ class TestTheFocusStaysOnItsDisplay(unittest.TestCase):
 	def test_theAppModuleIsToldBothWhenTheFocusDisplayIsOneRow(self):
 		self.assertEqual(
 			displayArea(self.area, FOCUS_ON_TOP, self.focusOnTop, spread=True),
-			DisplayArea(rows=MONARCH_ROWS + 1, columns=MONARCH_COLS),
+			DisplayArea(
+				rows=MONARCH_ROWS + 1,
+				columns=MONARCH_COLS,
+				displays=((1, FOCUS_COLS), (MONARCH_ROWS, MONARCH_COLS)),
+			),
 		)
 
 	def test_theClaimCoversBothDisplays(self):
@@ -611,7 +615,11 @@ class TestSpreadingAcrossDisplays(unittest.TestCase):
 	def test_theAppModuleIsToldBothDisplays(self):
 		self.assertEqual(
 			displayArea(self.area, COMBINED, self.onTheMonarch, spread=True),
-			DisplayArea(rows=MONARCH_ROWS + 1, columns=MONARCH_COLS),
+			DisplayArea(
+				rows=MONARCH_ROWS + 1,
+				columns=MONARCH_COLS,
+				displays=((MONARCH_ROWS, MONARCH_COLS), (1, FOCUS_COLS)),
+			),
 		)
 
 	def test_theClaimCoversBothDisplays(self):

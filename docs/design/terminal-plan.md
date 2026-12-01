@@ -787,6 +787,31 @@ line went on the Monarch. Three changes, each tested:
    flow segment where the focus display has too few, and the band moves back, and is refused,
    when the layout goes.
 
+## Review of dc77b39
+
+A review of the Focus 80 changes found four things, each now fixed and tested.
+
+1. **The input line sized before the trade.** Told the narrowest columns of the two displays, the
+   terminal planned two Monarch rows for its input line, 64 cells, and placement gave it the
+   Focus 80's 80, so the output-below mark fell at cell 64. And told nine rows of 32, it refused
+   two free Monarch rows, which hold the band beside the Focus 80 holding the input line.
+   `DisplayArea.displays` now gives a split layout each display's rows and cells, the terminal
+   plans by them (see app-layouts-plan.md, decision 12), and the input line's mark is placed by
+   the segment it is drawn in (`InputLineRegion.cells`), which the monitor names before the
+   region's first update.
+2. **Other comparisons of a closed tab's ids.** `FlowWindow.isVisible` and the line focus mark
+   still compared ids directly, and raised on a stale row. They use `isSameBlock`, which now
+   never raises, a cancelled call included: it is for drawing and for yes or no questions about
+   the window. Reading and moving compare directly, so a cancelled call stops them.
+3. **The hold with braille off.** NVDA's `handleReviewMove` returns at once with braille off or
+   showing speech, and the tether it leaves still reads as review, so the hold could start and
+   keep NVDA's review cursor from following the caret for speech alone. `isBrailleInUse` now
+   keeps it from starting and ends it.
+4. **A copy rolled exactly onto the mark's line.** An exact place was taken for the mark even with
+   no way to know how many lines had been dropped, so a quote that rolled exactly onto `Mark.at`
+   was taken. `Mark.top` keeps the terminal's first lines: an exact place decides between several
+   only where they are still its first lines, or a newer mark found shows how many were dropped.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already

@@ -2768,7 +2768,7 @@ class FlowController(PanelOwner):
 			return (), []
 		marked = []
 		for index, row in enumerate(rows):
-			if row.kind is not RowKind.CONTENT or row.blockId != self.activeBlockId:
+			if row.kind is not RowKind.CONTENT or not isSameBlock(row.blockId, self.activeBlockId):
 				continue
 			if self._indentOfRow(row) < len(mark):
 				# A safeguard so the mark never covers text. It should not fire.

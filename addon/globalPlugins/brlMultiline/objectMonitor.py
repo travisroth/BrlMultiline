@@ -211,6 +211,8 @@ class ObjectMonitor:
 				pinned.update()
 				region = pinned
 			elif own is not None:
+				# Before the update, so a region may read its segment's size as it updates.
+				region.targetSegment = self.segmentKey
 				region.update()
 			region.targetSegment = self.segmentKey
 			regions.append(region)

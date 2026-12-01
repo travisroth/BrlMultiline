@@ -424,15 +424,15 @@ def isSameBlock(first, second) -> bool:
 	""":return: whether two block ids name the same block, by identity first. See
 	`findByIdentityFirst`.
 
-	False when the comparison fails, as it does once the document has gone, such as a closed
-	terminal tab: an id that cannot be compared names nothing that can be drawn.
+	Never raises: False when the comparison fails, as it does once the document has gone, such
+	as a closed terminal tab, or when NVDA cancels the call. For drawing and for yes or no
+	questions about the window, where an id that cannot be compared names nothing to draw.
+	Reading and moving compare directly, so a cancelled call stops them.
 	"""
 	if first is second:
 		return True
 	try:
 		return bool(first == second)
-	except CallCancelled:
-		raise
 	except Exception:
 		return False
 
@@ -807,7 +807,7 @@ class FlowWindow:
 		except LookupError:
 			return False
 		for row in visible:
-			if row.kind is not RowKind.CONTENT or row.blockId != blockId:
+			if row.kind is not RowKind.CONTENT or not isSameBlock(row.blockId, blockId):
 				continue
 			if rowIndex is None or row.rowIndex == rowIndex:
 				return True

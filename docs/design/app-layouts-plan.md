@@ -313,6 +313,13 @@ What milestones 2 to 4 settled that the design above left open.
    wants the trade and a list never does, so the setting would only repeat the app module. The
    reader's configured focus rectangle still says which display holds the focus, so the layout
    is placed the same way each time, and the focus returns to the Focus 80 when it goes.
+12. **A split layout is told each display.** Found in review: told the narrowest columns of a
+   Monarch and a Focus 80 and the rows of both, the terminal planned its input line for two
+   Monarch rows and refused two free Monarch rows, though split it gets the whole Focus 80 and the
+   band the Monarch. `DisplayArea` keeps `rows` and `columns` as they were, and, split, adds
+   `displays`: the rows and cells of the focus display, then of the other. An app module that
+   ignores it plans as before. Placement does not change: the focus segment takes its display,
+   the others share the other, and a focus segment that needs rows trades as in decision 11.
 
 ## Review of ca7f5fc
 

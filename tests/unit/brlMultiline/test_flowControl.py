@@ -1040,6 +1040,33 @@ class TestAGrowingEdit(unittest.TestCase):
 		self.grow(control, "a" * 40)
 		self.assertIsNotNone(control.cursorCell())
 
+	def test_aStaleRowIsSkippedByTheFocusMark(self):
+		"""A row of the closed tab's raises when compared; the mark still goes on the active row."""
+
+		class Gone:
+			def __eq__(self, other):
+				raise OSError("The parameter is incorrect.")
+
+			__hash__ = None
+
+		control = controllerOver(["one", "two", "three"], caretIndex=0, numRows=4, numCols=8)
+		window = control.window
+		first = window.blocks[1]
+		self.assertIsNot(first.blockId, control.activeBlockId)
+		window.blocks[1] = dataclasses.replace(
+			first,
+			blockId=dataclasses.replace(first.blockId, bookmark=Gone()),
+		)
+		control.lineFocus = True
+		with (
+			mock.patch("brlMultiline.flowControl.flowIndent.focusMark", return_value=(1, 1)),
+			mock.patch.object(control, "_indentOfRow", return_value=4),
+		):
+			mark, marked = control._lineFocusRows()
+		self.assertEqual(mark, (1, 1))
+		self.assertEqual(len(marked), 1)
+		self.assertFalse(window.isVisible(dataclasses.replace(first.blockId, bookmark="gone")))
+
 	def test_anIdThatCannotBeComparedHasNoCursor(self):
 		"""A closed terminal tab: its bookmarks raise when compared, and drawing must not."""
 
