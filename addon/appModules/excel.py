@@ -39,6 +39,7 @@ from NVDAObjects.window.excel import (
 	NVCELLINFOFLAG_TEXT,
 	ExcelCell,
 	ExcelSelection,
+	NvCellState,
 	convertAddressToLocal,
 	xlA1,
 )
@@ -1535,28 +1536,49 @@ def headerTextFor(cell) -> str:
 	return TEXT_SEPARATOR.join(text for text in said if text)
 
 
-class CellHeaders:
-	"""A cell's one line of braille, with the header the reader marked after the coordinates.
+def formulaFor(cell) -> str:
+	""":return: the formula a cell holds, as the formula bar shows it, or "" where it holds none.
+
+	From NVDA's `excelCellInfo`, which fetches the formula with the rest of the cell. Excel
+	answers a constant's own text as its formula, so only a cell whose has formula state is
+	set is given one.
+
+	:param cell: the `NVDAObjects.window.excel.ExcelCell` being drawn.
+	"""
+	try:
+		info = cell.excelCellInfo
+	except Exception:
+		# See `headerTextFor`: a formula that could not be read must not cost the cell.
+		log.debugWarning("Could not read a cell's formula", exc_info=True)
+		return ""
+	if info is None or not info.nvCellStates & NvCellState.HASFORMULA:
+		return ""
+	return (info.formula or "").strip()
+
+
+class CellDetails:
+	"""A cell's one line of braille, with its headers and then its formula after the coordinates.
 
 	NVDA speaks a marked header but braille omits it, since `NVDAObjectRegion.update` never
-	passes `columnHeaderText` to `getPropertiesBraille`. Added after the coordinates, as
-	speech does, through `appendText`, which is joined before translation, and reset
-	afterwards so an update does not add it twice. Shown on every cell, unlike speech,
-	since braille is a standing description.
+	passes `columnHeaderText` to `getPropertiesBraille`; the formula is shown so it can be
+	reviewed without the formula bar. Added after the coordinates, as speech adds the header,
+	through `appendText`, which is joined before translation, and reset afterwards so an
+	update does not add them twice. Shown on every cell, unlike speech, since braille is a
+	standing description.
 	"""
 
 	def update(self):
 		theirs = self.appendText
-		said = headerTextFor(self.obj)
+		said = [text for text in (headerTextFor(self.obj), formulaFor(self.obj)) if text]
 		if said:
-			self.appendText = TEXT_SEPARATOR + said + theirs
+			self.appendText = TEXT_SEPARATOR + TEXT_SEPARATOR.join(said) + theirs
 		try:
 			super().update()
 		finally:
 			self.appendText = theirs
 
 
-class CellRegion(CellHeaders, NVDAObjectRegion):
+class CellRegion(CellDetails, NVDAObjectRegion):
 	"""A worksheet cell as braille draws it while following the focus."""
 
 	brlMultilineReadsARow = True
@@ -1564,7 +1586,7 @@ class CellRegion(CellHeaders, NVDAObjectRegion):
 	line. See `globalPlugins.brlMultiline.tableRowLine.ROW_LINE_SEAM`."""
 
 
-class ReviewCellRegion(CellHeaders, ReviewNVDAObjectRegion):
+class ReviewCellRegion(CellDetails, ReviewNVDAObjectRegion):
 	"""The same cell while braille follows the review cursor.
 
 	Separate because NVDA's review region focuses the object first on a routing key.
@@ -1572,17 +1594,17 @@ class ReviewCellRegion(CellHeaders, ReviewNVDAObjectRegion):
 
 
 class HeadersInBraille:
-	"""The overlay that gives a worksheet cell its header in braille.
+	"""The overlay that gives a worksheet cell its header and formula in braille.
 
 	Separate from `SpreadsheetCell`, the flow's seam, since a cell that cannot be laid out
-	still deserves its header.
+	still deserves its header and formula.
 	"""
 
 	def getBrailleRegions(self, review: bool = False):
 		"""Yield the regions braille should draw this cell from, which is one region.
 
 		NVDA's `getFocusRegions` makes exactly one `NVDAObjectRegion` for a cell, since it has
-		no navigable text; this is that region with the header added. `getFocusRegions`
+		no navigable text; this is that region with the header and formula added. `getFocusRegions`
 		updates it.
 
 		:param review: whether braille is following the review cursor rather than the focus.

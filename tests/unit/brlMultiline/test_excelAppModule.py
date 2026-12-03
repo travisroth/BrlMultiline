@@ -190,7 +190,13 @@ class FakeCell(metaclass=DynamicType):
 		if not self.appModule.helperLocalBindingHandle:
 			return None
 		self.excelCellObject.address(True, True, 1, True)
-		return types.SimpleNamespace(text=self.excelCellObject.text)
+		formula = self.excelCellObject.formula
+		# A constant's formula is its own text, which is what Excel answers for one.
+		return types.SimpleNamespace(
+			text=self.excelCellObject.text,
+			formula=formula if formula is not None else self.excelCellObject.text,
+			nvCellStates=(1 << 6) if formula is not None else 0,
+		)
 
 	@property
 	def excelCellInfo(self):
@@ -448,6 +454,8 @@ def _install() -> None:
 	nvdaExcel.NVCELLINFOFLAG_TEXT = 0x2
 	nvdaExcel.NVCELLINFOFLAG_COORDS = 0x10
 	nvdaExcel.xlA1 = 1
+	# NVDA's states as the helper reports them. Only the one the module reads.
+	nvdaExcel.NvCellState = types.SimpleNamespace(HASFORMULA=1 << 6)
 	# NVDA's own turns an invariant address into the application's notation by asking it for
 	# its list separator. Recorded rather than reproduced: what matters here is that the
 	# address the helper is given went through it.
@@ -524,10 +532,12 @@ SALES = [
 class FakeRange:
 	"""Excel's own cell, which knows where it is and what it says."""
 
-	def __init__(self, row, column, text="", gone=False, listObject=None):
+	def __init__(self, row, column, text="", gone=False, listObject=None, formula=None):
 		self.row = row
 		self.column = column
 		self.text = text
+		self.formula = formula
+		"""The formula the cell holds, or None for a constant."""
 		self.Row = row
 		self.Column = column
 		"""Excel's own casing for the same two. A real range answers to either, because the
@@ -827,6 +837,7 @@ def aCell(
 	headings=None,
 	poisoned=False,
 	namesFail=False,
+	formula=None,
 ):
 	""":return: a worksheet cell with the add-on's overlay on it, as NVDA would build one.
 
@@ -850,7 +861,7 @@ def aCell(
 	cell = FakeCell(
 		windowHandle=42,
 		excelWindowObject=object(),
-		excelCellObject=FakeRange(row, column, said),
+		excelCellObject=FakeRange(row, column, said, formula=formula),
 	)
 	cell.parent = worksheet
 	return cell
@@ -1833,6 +1844,50 @@ class TestTheHeaderInNvdasOwnBraille(unittest.TestCase):
 
 		self.assertTrue(getattr(excelModule.CellRegion, tableRowLine.ROW_LINE_SEAM))
 		self.assertFalse(getattr(excelModule.ReviewCellRegion, tableRowLine.ROW_LINE_SEAM, False))
+
+
+class TestTheFormulaInBraille(unittest.TestCase):
+	"""A cell that holds a formula shows it after its headers, so it can be reviewed in braille."""
+
+	ACROSS = TestTheHeaderInNvdasOwnBraille.ACROSS
+
+	def setUp(self):
+		settings = dict(FORMAT_CONFIG)
+		self.addCleanup(FORMAT_CONFIG.update, settings)
+
+	def _region(self, **kwargs):
+		region = next(aCell(**kwargs).getBrailleRegions())
+		region.update()
+		return region
+
+	def test_theFormulaFollowsTheHeader(self):
+		region = self._region(row=2, column=2, headings=self.ACROSS, formula="=SUM(B3:B9)")
+		self.assertEqual(region.rawText, "1200 B2 Q1 =SUM(B3:B9)")
+
+	def test_andFollowsTheCoordinatesWhereThereIsNoHeader(self):
+		self.assertEqual(self._region(row=2, column=2, formula="=A2*2").rawText, "1200 B2 =A2*2")
+
+	def test_aConstantShowsNoFormula(self):
+		"""Excel answers a constant's text as its formula, which would only repeat the value."""
+		self.assertEqual(self._region(row=2, column=2, headings=self.ACROSS).rawText, "1200 B2 Q1")
+
+	def test_theFormulaIsShownWithHeadersTurnedOff(self):
+		FORMAT_CONFIG["reportTableHeaders"] = ReportTableHeaders.OFF.value
+		region = self._region(row=2, column=2, headings=self.ACROSS, formula="=A2*2")
+		self.assertEqual(region.rawText, "1200 B2 =A2*2")
+
+	def test_drawingAgainDoesNotShowTheFormulaTwice(self):
+		region = self._region(row=2, column=2, formula="=A2*2")
+		region.update()
+		self.assertEqual(region.rawText, "1200 B2 =A2*2")
+
+	def test_aCellExcelWillNotDescribeIsStillDrawn(self):
+		"""`excelCellInfo` answers None once the workbook has gone. See `CellOutlivingItsWorkbook`."""
+		cell = aCell(row=2, column=2, formula="=A2*2")
+		cell.appModule.helperLocalBindingHandle = 0
+		region = next(cell.getBrailleRegions())
+		region.update()
+		self.assertEqual(region.rawText, "1200 B2")
 
 
 class TestGoingToACell(unittest.TestCase):

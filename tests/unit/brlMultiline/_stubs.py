@@ -2769,7 +2769,7 @@ class NVDAObjectRegion(Region):
 		# everything else it was given, and governed by the reader's own coordinates
 		# setting. Reproduced because that position is the whole question the Excel module's
 		# header answers: a stub that joined some strings in some order would have agreed
-		# with any answer at all. See `appModules.excel.CellHeaders`.
+		# with any answer at all. See `appModules.excel.CellDetails`.
 		coords = getattr(self.obj, "cellCoordsText", None)
 		if coords and FORMAT_CONFIG.get("reportTableCellCoords"):
 			said = f"{said} {coords}".strip()
