@@ -45,6 +45,10 @@ FOOTER_LINES = 20
 TOP_LINES = 3
 """How many of the terminal's first lines a mark keeps, to tell whether any were dropped since."""
 
+ENDING_LINES = 3
+"""How many of the terminal's last lines a mark keeps, to check a place found after lines were
+dropped. See `Mark.ending`."""
+
 ENTER_KEYS = frozenset({"enter", "numpadenter"})
 SUBMITTING_SCRIPTS = frozenset({"script_flush_queuedChars"})
 """The commands an Enter in a terminal may have and still be a submission: NVDA's own, which sends
@@ -156,6 +160,12 @@ class Mark:
 	top: tuple[str, ...] = ()
 	"""The terminal's first lines when the mark was made. While they are its first lines still,
 	none have been dropped since, and `at` is where the mark is."""
+	ending: tuple[str, ...] = ()
+	"""The terminal's last lines when the mark was made, the last its prompt then, which may have
+	been typed on since. A place found after an unknown number of lines were dropped is the
+	mark's only where these lie as far above their old place as it does above `at`."""
+	size: int = 0
+	"""How many lines the terminal had when the mark was made."""
 
 	@property
 	def isFromPrompt(self) -> bool:
@@ -713,6 +723,8 @@ class Pane:
 			len(body),
 			outputAt,
 			tuple(lines[:TOP_LINES]),
+			tuple(lines[-ENDING_LINES:]),
+			len(lines),
 		)
 
 	def placeAll(self, lines) -> list[Placed]:
@@ -725,8 +737,9 @@ class Pane:
 		as a transcript quoting it, is not taken for it. Where the place is exactly there, it is
 		taken, even with identical runs above, which are older, but only where it is known how
 		many lines were dropped: none, by `Mark.top`, or as many as a newer mark found shows.
-		Otherwise a later copy may have come to lie exactly there, so of several places none is
-		taken. A mark not found is left out and the others are still looked for.
+		Otherwise a later copy may have come to lie anywhere above, so a place is taken only where
+		the terminal's ending when the mark was made lies as far up as the place does, and only
+		where one place does. A mark not found is left out and the others are still looked for.
 
 		:param lines: all the terminal's lines.
 		:return: the marks found, oldest first.
@@ -749,10 +762,14 @@ class Pane:
 			candidates = [outputAt for outputAt in places[evidence] if outputAt < limit]
 			if not candidates:
 				continue
-			if ceiling is not None and len(candidates) > 1:
-				isKnown = isDropMeasured or self._isUnshifted(mark, lines)
-				if not isKnown or candidates[-1] != ceiling:
+			if ceiling is not None and not (isDropMeasured or self._isUnshifted(mark, lines)):
+				# Lines were dropped, and nothing says how many: a place is the mark's only where
+				# the terminal's old ending moved up with it.
+				candidates = [outputAt for outputAt in candidates if self._isShiftedTo(mark, lines, outputAt)]
+				if len(candidates) != 1:
 					continue
+			elif ceiling is not None and len(candidates) > 1 and candidates[-1] != ceiling:
+				continue
 			outputAt = candidates[-1]
 			placed.append(Placed(mark, outputAt, outputAt + mark.promptOffset))
 			bound = outputAt
@@ -767,6 +784,20 @@ class Pane:
 		""":return: whether the terminal still starts with the lines it started with when the mark
 		was made, some of them with text, so none have been dropped since."""
 		return any(mark.top) and tuple(lines[: len(mark.top)]) == mark.top
+
+	@staticmethod
+	def _isShiftedTo(mark: Mark, lines, outputAt: int) -> bool:
+		""":return: whether the terminal's ending when the mark was made lies as far above its old
+		place as `outputAt` does above `Mark.at`, its prompt perhaps typed on since."""
+		if not mark.ending or mark.at is None:
+			return False
+		end = mark.size - (mark.at - outputAt)
+		start = end - len(mark.ending)
+		if start < 0 or end > len(lines):
+			return False
+		*before, prompt = mark.ending
+		now = lines[start:end]
+		return tuple(now[:-1]) == tuple(before) and now[-1].startswith(prompt)
 
 	@staticmethod
 	def _places(mark: Mark, lines, where: dict[str, list[int]]) -> list[int]:

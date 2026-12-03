@@ -393,19 +393,19 @@ class TestQuotedCopies(unittest.TestCase):
 
 	def test_aQuoteThatRollsAboveTheMarkIsNotTakenForIt(self):
 		"""A full scrollback drops a line for every line added, so a copy printed later can come to
-		lie above where the mark was made. With two places and neither where it was made, neither
-		is taken."""
+		lie above where the mark was made. Only the place the terminal's old ending moved up with is
+		taken."""
 		shell = Shell(history=[f"line {number}" for number in range(20)])
 		shell.run("git status", ["On branch master", "nothing to commit"])
 		quote = shell.lines[-7:-1]
 		shell.lines.extend([*quote, "end of notes"])
 		del shell.lines[:12]
-		self.assertEqual(shell.pane.placeAll(shell.lines), [])
-		self.assertEqual(shell.pane.latest(shell.lines), (Outcome.NOT_FOUND, None))
+		placed = [placed.promptAt for placed in shell.pane.placeAll(shell.lines)]
+		self.assertEqual(placed, [shell.index(f"{PROMPT} git status", 0)])
 
 	def test_aQuoteThatRollsOntoTheMarksLineIsNotTakenForIt(self):
 		"""Rolled so the later copy lies exactly where the mark was made, with nothing to say how
-		many lines were dropped: neither place is taken."""
+		many lines were dropped: the copy is not taken, the place the old ending moved up with is."""
 		shell = Shell(history=[f"line {number}" for number in range(20)])
 		shell.run("git status", ["On branch master", "nothing to commit"])
 		madeAt = shell.pane.marks[-1].at
@@ -414,7 +414,27 @@ class TestQuotedCopies(unittest.TestCase):
 		copyAt = [index for index, line in enumerate(shell.lines) if line == "On branch master"][-1]
 		del shell.lines[: copyAt - madeAt]
 		self.assertEqual(shell.lines[madeAt], "On branch master")
+		placed = [placed.outputAt for placed in shell.pane.placeAll(shell.lines)]
+		self.assertEqual(placed, [shell.index("On branch master", 0)])
+
+	def test_aQuoteLeftAloneAfterTheMarkRolledOutIsNotTakenForIt(self):
+		"""The output itself was dropped and a later quote is the only match: it is not taken."""
+		shell = Shell(history=[f"line {number}" for number in range(20)])
+		shell.run("git status", ["On branch master", "nothing to commit"])
+		quote = shell.lines[-7:-1]
+		shell.lines.extend([*quote, "end of notes"])
+		del shell.lines[:24]
+		self.assertEqual(shell.lines.count("On branch master"), 1)
 		self.assertEqual(shell.pane.placeAll(shell.lines), [])
+		self.assertEqual(shell.pane.latest(shell.lines), (Outcome.NOT_FOUND, None))
+
+	def test_aMarkFoundAfterAnUnknownDropMayHaveBeenTypedOnSince(self):
+		shell = Shell(history=[f"line {number}" for number in range(20)])
+		shell.run("git status", ["On branch master", "nothing to commit"])
+		shell.type("git lo")
+		del shell.lines[:5]
+		placed = [placed.outputAt for placed in shell.pane.placeAll(shell.lines)]
+		self.assertEqual(placed, [shell.index("On branch master")])
 
 	def test_aMarkThatRolledAloneIsStillFound(self):
 		shell = Shell(history=[f"line {number}" for number in range(20)])

@@ -11,6 +11,7 @@ docs/design/terminal-plan.md, decision 11 and "How phase 5 is built".
 
 from __future__ import annotations
 
+import api
 import textInfos
 from braille.regions.textInfo import TextInfoRegion
 from logHandler import log
@@ -72,6 +73,28 @@ def inputRows(columns: int) -> int:
 	""":return: how many rows the input line takes on a display this many cells wide. See
 	`NARROW_COLUMNS`."""
 	return 2 if columns < NARROW_COLUMNS else 1
+
+
+def redrawInputLine(obj) -> None:
+	"""The caret or the text moved in a terminal: where its layout is up for it, draw the input line
+	again shortly rather than at the next pin tick.
+
+	Through the host's change scheduler, which folds a burst of keystrokes into one read and reads
+	only the layout's own segments. The pin timer still reads it as a fallback.
+	"""
+	from . import getPlugin
+
+	try:
+		plugin = getPlugin()
+		host = getattr(plugin, "appLayouts", None) if plugin is not None else None
+		if host is None or not host.isUp or host.name != LAYOUT_NAME:
+			return
+		focus = api.getFocusObject()
+		if focus is not obj and not focus == obj:
+			return
+		host.contentChanged()
+	except Exception:
+		log.debugWarning("BrlMultiline: could not ask for the input line to be drawn again", exc_info=True)
 
 
 def noteOutput(obj, key) -> None:

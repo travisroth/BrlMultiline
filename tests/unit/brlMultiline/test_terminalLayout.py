@@ -112,6 +112,40 @@ class TestTheLayoutSplitAcrossDisplays(unittest.TestCase):
 		self.assertEqual(rects[1].numRows * rects[1].numCols, layout.segments[1].show().width)
 
 
+class TestDrawingTheInputLineAgain(unittest.TestCase):
+	"""A keystroke asks for the input line at once, not at the next pin tick."""
+
+	def setUp(self):
+		self.terminal = object()
+		self.host = mock.Mock(isUp=True)
+		self.host.name = "terminal"
+		patches_ = [
+			mock.patch("brlMultiline.getPlugin", return_value=types.SimpleNamespace(appLayouts=self.host), create=True),
+			mock.patch.object(terminalLayout.api, "getFocusObject", return_value=self.terminal),
+		]
+		for patch in patches_:
+			patch.start()
+			self.addCleanup(patch.stop)
+
+	def test_theTerminalsLayoutIsToldTheFocusChanged(self):
+		terminalLayout.redrawInputLine(self.terminal)
+		self.host.contentChanged.assert_called_once_with()
+
+	def test_anotherLayoutIsNot(self):
+		self.host.name = "chat"
+		terminalLayout.redrawInputLine(self.terminal)
+		self.host.contentChanged.assert_not_called()
+
+	def test_aTerminalNotTheFocusIsNot(self):
+		terminalLayout.redrawInputLine(object())
+		self.host.contentChanged.assert_not_called()
+
+	def test_noLayoutUpIsNot(self):
+		self.host.isUp = False
+		terminalLayout.redrawInputLine(self.terminal)
+		self.host.contentChanged.assert_not_called()
+
+
 class TestTheInputLine(unittest.TestCase):
 	def setUp(self):
 		terminalLayout.forget()

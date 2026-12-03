@@ -812,6 +812,31 @@ A review of the Focus 80 changes found four things, each now fixed and tested.
    was taken. `Mark.top` keeps the terminal's first lines: an exact place decides between several
    only where they are still its first lines, or a newer mark found shows how many were dropped.
 
+## Review of the input line's lag
+
+A review looked for why braille on a terminal's input line falls behind fast typing, so that a
+character or two seem missing. Three findings, each now fixed and tested.
+
+1. **The input line waited for the pin timer.** The layout's input line is an own region read
+   again only at the 400 ms pin interval, and nothing asked for it sooner when the caret or the
+   text changed. A caret move, a text change (Delete moves no caret) and output now each ask
+   the layout host to draw it again through `contentChanged`, which waits 50 ms and coalesces
+   a burst into one read (`terminalLayout.redrawInputLine`). Only where the terminal's layout is
+   up and the terminal is the focus. The pin timer still reads it, as a fallback; it was not
+   shortened, since it reads every pin and not only this one. A caret notice also asked UIA for
+   the pane's runtime id three times, and now asks once.
+2. **A quote taken for a mark that had rolled out.** After lines were dropped from the top and
+   nothing measured how many, a sole match was taken as the mark, so where the output itself
+   had scrolled out a later quote of it was taken, and "latest output" jumped there. A mark now
+   keeps the terminal's last lines and length when made (`Mark.ending`, `Mark.size`). After an
+   unmeasured drop a place is the mark's only where those last lines lie as far above their old
+   place as it does above `Mark.at`, the prompt line perhaps typed on since, and only where one
+   place does; otherwise the mark is not found. A quote that copies the prompt line after the
+   output as well still passes, beside the real output two places do and neither is taken.
+3. **Excel read a cell's formula for a row it did not show.** With rows on one line, the cell's
+   header and formula were read and then thrown away for the row. `CellDetails.appendText` now
+   reads them only while NVDA's own update reads it, which a row drawn in its place never does.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already

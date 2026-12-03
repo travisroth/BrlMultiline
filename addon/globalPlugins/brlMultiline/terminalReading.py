@@ -119,10 +119,13 @@ def paneKey(obj):
 	return ("window", getattr(obj, "windowHandle", None))
 
 
-def paneOf(obj) -> terminalMarks.Pane:
+def paneOf(obj, key=None) -> terminalMarks.Pane:
 	""":return: the pane's marks, made the first time it is asked for, or carried on from a pane
-	known by another key where `adoptPane` finds it is the same."""
-	key = paneKey(obj)
+	known by another key where `adoptPane` finds it is the same.
+
+	:param key: the pane's key where the caller has it. See `_restart`.
+	"""
+	key = paneKey(obj) if key is None else key
 	pane = _panes.pop(key, None)
 	if pane is None:
 		pane = adoptPane(obj, key) or terminalMarks.Pane()
@@ -229,10 +232,14 @@ def stop() -> None:
 	terminalLayout.forget()
 
 
-def _restart(name: str, obj, milliseconds: int, function, *args) -> None:
-	"""Start one of a pane's timers again, so each pane's copy and Enter are timed apart."""
-	_cancel(name, obj)
-	key = (name, paneKey(obj))
+def _restart(name: str, obj, milliseconds: int, function, *args, key=None) -> None:
+	"""Start one of a pane's timers again, so each pane's copy and Enter are timed apart.
+
+	:param key: the pane's key where the caller has it, since asking UIA for it is a call.
+	"""
+	pane = paneKey(obj) if key is None else key
+	_cancel(name, obj, pane)
+	key = (name, pane)
 	cell: list = []
 	cell.append(wx.CallLater(milliseconds, _fire, key, cell, function, obj, *args))
 	_timers[key] = cell[0]
@@ -245,8 +252,8 @@ def _fire(key, cell: list, function, obj, *args) -> None:
 	function(obj, *args)
 
 
-def _cancel(name: str, obj) -> None:
-	timer = _timers.pop((name, paneKey(obj)), None)
+def _cancel(name: str, obj, key=None) -> None:
+	timer = _timers.pop((name, paneKey(obj) if key is None else key), None)
 	if timer is not None:
 		timer.Stop()
 
@@ -394,9 +401,12 @@ def jumpTo(obj, raw: str, lines: list[str], index: int) -> str:
 
 
 def noteCaret(obj) -> None:
-	"""The caret moved or the terminal gained focus: copy the lines around it once it is still."""
-	_restart("copy", obj, CARET_SETTLE_MS, takeCopy)
-	_awaitSettle(obj)
+	"""The caret moved or the terminal gained focus: copy the lines around it once it is still, and
+	draw the input line again."""
+	key = paneKey(obj)
+	_restart("copy", obj, CARET_SETTLE_MS, takeCopy, key=key)
+	_awaitSettle(obj, key)
+	terminalLayout.redrawInputLine(obj)
 
 
 def takeCopy(obj) -> None:
@@ -438,16 +448,18 @@ others it raises, such as search results."""
 
 
 def noteOutput(obj) -> None:
-	"""Output arrived: note it for the input line where the reader's place is held, and judge the
-	waiting Enter once things have stopped changing."""
-	terminalLayout.noteOutput(obj, paneKey(obj))
-	_awaitSettle(obj)
+	"""Output arrived: note it for the input line where the reader's place is held, judge the
+	waiting Enter once things have stopped changing, and draw the input line again."""
+	key = paneKey(obj)
+	terminalLayout.noteOutput(obj, key)
+	_awaitSettle(obj, key)
+	terminalLayout.redrawInputLine(obj)
 
 
-def _awaitSettle(obj) -> None:
+def _awaitSettle(obj, key=None) -> None:
 	"""Judge the waiting Enter once the terminal has stopped changing."""
-	if paneOf(obj).pending is not None:
-		_restart("settle", obj, OUTPUT_SETTLE_MS, settle)
+	if paneOf(obj, key).pending is not None:
+		_restart("settle", obj, OUTPUT_SETTLE_MS, settle, key=key)
 
 
 def settle(obj, final: bool = False) -> None:
@@ -678,6 +690,13 @@ class TerminalReading(NVDAObject):
 	def event_caret(self):
 		super().event_caret()
 		noteCaret(self)
+
+	def event_textChange(self):
+		handler = getattr(super(), "event_textChange", None)
+		if handler is not None:
+			handler()
+		# An edit that leaves the caret where it was, such as Delete.
+		terminalLayout.redrawInputLine(self)
 
 	def _reportNewLines(self, lines):
 		getattr(super(), "_reportNewLines")(lines)

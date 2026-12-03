@@ -1562,20 +1562,36 @@ class CellDetails:
 	NVDA speaks a marked header but braille omits it, since `NVDAObjectRegion.update` never
 	passes `columnHeaderText` to `getPropertiesBraille`; the formula is shown so it can be
 	reviewed without the formula bar. Added after the coordinates, as speech adds the header,
-	through `appendText`, which is joined before translation, and reset afterwards so an
-	update does not add them twice. Shown on every cell, unlike speech, since braille is a
-	standing description.
+	through `appendText`, which is joined before translation. Shown on every cell, unlike
+	speech, since braille is a standing description.
+
+	Both are read only when NVDA's own update reads `appendText`, so a row drawn on one line
+	in its place costs Excel nothing for them. See `globalPlugins.brlMultiline.tableRowLine`.
 	"""
 
-	def update(self):
-		theirs = self.appendText
+	_theirAppendText = ""
+	"""What NVDA or its caller gave as `appendText`, without the header and formula."""
+	_isUpdating = False
+	"""Whether `update` is running, the only time `appendText` adds the header and formula."""
+
+	@property
+	def appendText(self) -> str:
+		theirs = self._theirAppendText
+		if not self._isUpdating:
+			return theirs
 		said = [text for text in (headerTextFor(self.obj), formulaFor(self.obj)) if text]
-		if said:
-			self.appendText = TEXT_SEPARATOR + TEXT_SEPARATOR.join(said) + theirs
+		return TEXT_SEPARATOR + TEXT_SEPARATOR.join(said) + theirs if said else theirs
+
+	@appendText.setter
+	def appendText(self, value: str) -> None:
+		self._theirAppendText = value
+
+	def update(self):
+		self._isUpdating = True
 		try:
 			super().update()
 		finally:
-			self.appendText = theirs
+			self._isUpdating = False
 
 
 class CellRegion(CellDetails, NVDAObjectRegion):

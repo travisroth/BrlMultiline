@@ -673,6 +673,24 @@ class TestPanesAcrossSwitches(unittest.TestCase):
 			callLaterQueue.fire()
 		self.assertEqual(terminalReading._timers, {})
 
+	def test_aCaretMoveAsksUIAForThePaneOnce(self):
+		"""Each ask is a call into Windows Terminal, on every keystroke."""
+		calls = []
+		self.first.UIAElement = types.SimpleNamespace(
+			getRuntimeId=lambda: calls.append(1) or (1, 2),
+			CurrentProcessId=4,
+		)
+		with mock.patch.object(terminalReading.terminalLayout, "redrawInputLine"):
+			terminalReading.noteCaret(self.first)
+		self.assertEqual(len(calls), 1)
+
+	def test_caretTextAndOutputEachAskForTheInputLine(self):
+		with mock.patch.object(terminalReading.terminalLayout, "redrawInputLine") as redraw:
+			terminalReading.noteCaret(self.first)
+			terminalReading.noteOutput(self.first)
+			self.first.event_textChange()
+		self.assertEqual([call.args[0] for call in redraw.call_args_list], [self.first] * 3)
+
 	def test_aPaneDroppedFromTheCacheTakesItsTimersWithIt(self):
 		callLaterQueue.pending.clear()
 		terminalReading.noteCaret(self.first)

@@ -1881,6 +1881,27 @@ class TestTheFormulaInBraille(unittest.TestCase):
 		region.update()
 		self.assertEqual(region.rawText, "1200 B2 =A2*2")
 
+	def test_aRowDrawnInTheCellsPlaceAsksForNeither(self):
+		"""Rows on one line draw the region without NVDA's update, so neither is wanted."""
+		from braille.regions.NVDAObject import NVDAObjectRegion
+
+		class DrawsARow(NVDAObjectRegion):
+			def update(self):
+				self.rawText = "North | 1200 | 1310"
+
+		class Region(excelModule.CellDetails, DrawsARow):
+			pass
+
+		asked = []
+		for name in ("headerTextFor", "formulaFor"):
+			original = getattr(excelModule, name)
+			self.addCleanup(setattr, excelModule, name, original)
+			setattr(excelModule, name, lambda cell, name=name: asked.append(name) or "")
+		region = Region(aCell(row=2, column=2, headings=self.ACROSS, formula="=A2*2"), appendText="!")
+		region.update()
+		self.assertEqual(asked, [])
+		self.assertEqual(region.appendText, "!")
+
 	def test_aCellExcelWillNotDescribeIsStillDrawn(self):
 		"""`excelCellInfo` answers None once the workbook has gone. See `CellOutlivingItsWorkbook`."""
 		cell = aCell(row=2, column=2, formula="=A2*2")
