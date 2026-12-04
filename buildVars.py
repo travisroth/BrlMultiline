@@ -17,7 +17,7 @@ addon_info = AddonInfo(
 	# Add-on summary/title, usually the user visible name of the add-on
 	# Translators: Summary/title for this add-on
 	# to be shown on installation and add-on information found in add-on store
-	addon_summary=_("BrlMultiline"),
+	addon_summary=_("BrlMultiline: Enhanced Multiline Braille support for NVDA"),
 	# Add-on description
 	# Translators: Long description to be shown for this add-on on add-on information from add-on store
 	addon_description=_("""
@@ -27,11 +27,11 @@ addon_info = AddonInfo(
 	Provides a virtual Braille display driver to allow running multiple displays at once.
 	"""),
 	# version
-	addon_version="2026.3.3",
+	addon_version="2026.3.4",
 	# Brief changelog for this version
 	# Translators: what's new content for the add-on version to be shown in the add-on store
 	addon_changelog=_(
-		"""Glyph (graphical icons) fixed for pinned objects. Optimize table layout processing.""",
+		"""Optimized table layout processing, expanded single line table row support to list views and Excel, added multi-line support to the Review cursor and terminal windows.""",
 	),
 	# Author(s)
 	addon_author="Travis Roth <travis@travisroth.com>",
