@@ -22,7 +22,7 @@ _objects = sys.modules.setdefault("NVDAObjects", types.ModuleType("NVDAObjects")
 if not hasattr(_objects, "NVDAObject"):
 	_objects.NVDAObject = type("NVDAObject", (), {})  # type: ignore[attr-defined]
 
-from brlMultiline import reviewHold, terminalCopy, terminalMarks, terminalReading  # noqa: E402
+from brlMultiline import reviewHold, terminalCopy, terminalMarks, terminalPanes, terminalReading  # noqa: E402
 
 from ._stubs import callAfterQueue, callLaterQueue  # noqa: E402
 
@@ -343,7 +343,7 @@ class TestFindingLines(TerminalPositions):
 			history.append((f"{number} " + "word " * (12 if number % 7 == 0 else 1)).rstrip())
 		self.lines = [*history, f"{PROMPT} git status", "On branch master", "", PROMPT, PROMPT]
 		self.terminal = windowsTerminal(self.lines)
-		self.raw, self.read = terminalReading.readAll(self.terminal)
+		self.raw, self.read = terminalPanes.readAll(self.terminal)
 
 	def landsOn(self, index):
 		info = terminalReading.lineAt(self.terminal, self.raw, self.read, index)
@@ -372,7 +372,7 @@ class TestFindingLines(TerminalPositions):
 		lines = [f"{PROMPT} echo {number}" for number in range(40)]
 		lines += [f"{PROMPT} type notes.txt", "漢字の行 " * 4, "plain output", PROMPT]
 		terminal = windowsTerminal(lines)
-		raw, read = terminalReading.readAll(terminal)
+		raw, read = terminalPanes.readAll(terminal)
 		index = lines.index("plain output")
 		info = terminalReading.lineAt(terminal, raw, read, index)
 		self.assertIsNotNone(info)
@@ -382,7 +382,7 @@ class TestFindingLines(TerminalPositions):
 		lines = [f"{PROMPT} echo {number}" for number in range(40)]
 		lines += ["café \U0001f600 " * 4, "plain output", PROMPT]
 		terminal = windowsTerminal(lines)
-		raw, read = terminalReading.readAll(terminal)
+		raw, read = terminalPanes.readAll(terminal)
 		index = lines.index("plain output")
 		info = terminalReading.lineAt(terminal, raw, read, index)
 		self.assertIsNotNone(info)
@@ -390,7 +390,7 @@ class TestFindingLines(TerminalPositions):
 
 	def test_aLineWhoseWidthIsUnknownIsStillFoundNearby(self):
 		terminal = TextTerminal(["a\r\n", "b\r\n", "c"])
-		raw, lines = terminalReading.readAll(terminal)
+		raw, lines = terminalPanes.readAll(terminal)
 		info = terminalReading.lineAt(terminal, raw, lines, 1)
 		self.assertEqual(info.start, raw.index("b"))
 
@@ -420,7 +420,7 @@ class TestJumping(TerminalPositions):
 
 	def test_aJumpMovesReviewSaysTheLineOnceAndGroundsTheBand(self):
 		terminal = TextTerminal(["PS> echo 7\r\n", "7\r\n", "PS>"])
-		raw, lines = terminalReading.readAll(terminal)
+		raw, lines = terminalPanes.readAll(terminal)
 		terminalReading.jumpTo(terminal, raw, lines, 1)
 		self.assertEqual(self.reviewed, [raw.index("\n7") + 1])
 		self.assertEqual(self.spoken, ["7\r\n"])
@@ -428,7 +428,7 @@ class TestJumping(TerminalPositions):
 
 	def test_aJumpNVDARefusesLeavesNoJumpForTheNextMove(self):
 		terminal = TextTerminal(["PS> echo 7\r\n", "7\r\n", "PS>"])
-		raw, lines = terminalReading.readAll(terminal)
+		raw, lines = terminalPanes.readAll(terminal)
 		with mock.patch.object(terminalReading.api, "setReviewPosition", return_value=False, create=True):
 			terminalReading.jumpTo(terminal, raw, lines, 1)
 		self.assertEqual(self.spoken, [])
@@ -464,7 +464,7 @@ class TestWatching(TerminalPositions):
 		self.jumps = []
 		for patch in (
 			mock.patch.object(
-				terminalReading,
+				terminalPanes,
 				"readAll",
 				side_effect=lambda obj: ("", list(self.text if obj is self.terminal else self.otherText)),
 			),
@@ -478,7 +478,7 @@ class TestWatching(TerminalPositions):
 		):
 			patch.start()
 			self.addCleanup(patch.stop)
-		self.pane = terminalReading.paneOf(self.terminal)
+		self.pane = terminalPanes.paneOf(self.terminal)
 
 	def test_anEnterInTheHookIsPassedToTheMainThread(self):
 		reviewHold.decideExecuteGesture(KeyboardInputGesture())
@@ -506,10 +506,10 @@ class TestWatching(TerminalPositions):
 		with mock.patch.object(terminalReading.api, "getFocusObject", return_value=self.other):
 			callAfterQueue.flush()
 		self.assertIs(self.pane.outcome, terminalMarks.Outcome.WAITING)
-		self.assertIs(terminalReading.paneOf(self.other).outcome, terminalMarks.Outcome.NONE)
+		self.assertIs(terminalPanes.paneOf(self.other).outcome, terminalMarks.Outcome.NONE)
 
 	def test_anEnterInEachOfTwoPanesIsTimedAndJudgedApart(self):
-		other = terminalReading.paneOf(self.other)
+		other = terminalPanes.paneOf(self.other)
 		self.pane.keepCopy(self.text, 0)
 		other.keepCopy(self.otherText, 0)
 		terminalReading.noteSubmission(self.terminal)
@@ -616,7 +616,7 @@ class TestPanesAcrossSwitches(unittest.TestCase):
 		self.addCleanup(terminalReading.stop)
 		self.texts = {}
 		patch = mock.patch.object(
-			terminalReading,
+			terminalPanes,
 			"readAll",
 			side_effect=lambda obj: ("", list(self.texts[id(obj)])),
 		)
@@ -624,7 +624,7 @@ class TestPanesAcrossSwitches(unittest.TestCase):
 		self.addCleanup(patch.stop)
 		self.lines = ["Welcome", "PS C:\\code> echo 7"]
 		self.first = self.pane((1, 2), self.lines)
-		pane = terminalReading.paneOf(self.first)
+		pane = terminalPanes.paneOf(self.first)
 		pane.keepCopy(self.lines, 1)
 		pane.enterPressed()
 		self.lines += ["7", "PS C:\\code>"]
@@ -655,23 +655,23 @@ class TestPanesAcrossSwitches(unittest.TestCase):
 	def test_aPaneWhoseElementWasReplacedCarriesOnWithItsMarks(self):
 		self.replace(self.first)
 		again = self.pane((3, 4), self.lines)
-		self.assertIs(terminalReading.paneOf(again), self.marked)
+		self.assertIs(terminalPanes.paneOf(again), self.marked)
 		self.assertEqual(len(self.marked.marks), 1)
-		self.assertNotIn(terminalReading.paneKey(self.first), terminalReading._panes)
+		self.assertNotIn(terminalPanes.paneKey(self.first), terminalPanes._panes)
 
 	def test_twoLivePanesShowingTheSameTextStayApart(self):
 		other = self.pane((3, 4), self.lines)
-		self.assertIsNot(terminalReading.paneOf(other), self.marked)
-		self.assertIs(terminalReading.paneOf(self.first), self.marked)
-		self.assertIsNot(terminalReading.paneOf(other), self.marked)
+		self.assertIsNot(terminalPanes.paneOf(other), self.marked)
+		self.assertIs(terminalPanes.paneOf(self.first), self.marked)
+		self.assertIsNot(terminalPanes.paneOf(other), self.marked)
 
 	def test_aFiredTimerIsForgotten(self):
 		callLaterQueue.pending.clear()
 		terminalReading.noteCaret(self.first)
-		self.assertEqual(len(terminalReading._timers), 1)
+		self.assertEqual(len(terminalPanes._timers), 1)
 		with mock.patch.object(terminalReading, "copyAroundCaret", return_value=(self.lines, 3)):
 			callLaterQueue.fire()
-		self.assertEqual(terminalReading._timers, {})
+		self.assertEqual(terminalPanes._timers, {})
 
 	def test_aCaretMoveAsksUIAForThePaneOnce(self):
 		"""Each ask is a call into Windows Terminal, on every keystroke."""
@@ -695,30 +695,30 @@ class TestPanesAcrossSwitches(unittest.TestCase):
 		callLaterQueue.pending.clear()
 		terminalReading.noteCaret(self.first)
 		timer = callLaterQueue.pending[-1]
-		for number in range(terminalReading.MAX_PANES):
-			terminalReading.paneOf(self.pane((10, number), ["x"], window=20 + number))
-		self.assertNotIn(terminalReading.paneKey(self.first), terminalReading._panes)
-		self.assertEqual(terminalReading._timers, {})
+		for number in range(terminalPanes.MAX_PANES):
+			terminalPanes.paneOf(self.pane((10, number), ["x"], window=20 + number))
+		self.assertNotIn(terminalPanes.paneKey(self.first), terminalPanes._panes)
+		self.assertEqual(terminalPanes._timers, {})
 		self.assertTrue(timer.stopped)
 
 	def test_aPaneShowingOtherTextIsNew(self):
 		other = self.pane((3, 4), ["PS C:\\other> dir", "file.txt", "PS C:\\other>"])
-		self.assertIsNot(terminalReading.paneOf(other), self.marked)
-		self.assertIs(terminalReading.paneOf(self.first), self.marked)
+		self.assertIsNot(terminalPanes.paneOf(other), self.marked)
+		self.assertIs(terminalPanes.paneOf(self.first), self.marked)
 
 	def test_aPaneInAnotherWindowIsNewThoughItShowsTheSame(self):
 		other = self.pane((3, 4), self.lines, window=9)
-		self.assertIsNot(terminalReading.paneOf(other), self.marked)
+		self.assertIsNot(terminalPanes.paneOf(other), self.marked)
 
 	def test_aKnownIdIsNotReadAgain(self):
-		terminalReading.readAll.reset_mock()
-		terminalReading.paneOf(self.first)
-		terminalReading.readAll.assert_not_called()
+		terminalPanes.readAll.reset_mock()
+		terminalPanes.paneOf(self.first)
+		terminalPanes.readAll.assert_not_called()
 
 	def test_focusIsLoggedWithoutTheText(self):
 		del terminalReading.log.messages[:]
-		terminalReading.notePaneFocus(self.first)
-		terminalReading.notePaneFocus(self.pane((5, 6), ["nothing"], window=9))
+		terminalPanes.notePaneFocus(self.first)
+		terminalPanes.notePaneFocus(self.pane((5, 6), ["nothing"], window=9))
 		logged = [message for level, message in terminalReading.log.messages if "gained focus" in message]
 		self.assertEqual(len(logged), 2)
 		self.assertIn("focus, known; pane ('uia', (1, 2)), 1 marks, 1 found, latest output marked", logged[0])

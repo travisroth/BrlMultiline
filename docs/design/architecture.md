@@ -37,6 +37,24 @@ established there.
   commands move to another column, which moves only the navigator object. See
   [structured-presentation-plan.md](structured-presentation-plan.md), "A row on one line, for
   a display with no band".
+- `flowCursor.py` — which of NVDA's cursors the reader follows, the caret or the review cursor,
+  and where it is. Every part of the flow that asks where the reader is asks here, so none
+  follows the caret while another follows review. No state of its own, and it never reaches the
+  plugin. See [review-flow-plan.md](review-flow-plan.md).
+- `reviewHold.py` — holding the reader's place in a terminal against output while they review
+  it: the hold, the gestures that keep or end it, heard through NVDA's `decide_executeGesture`,
+  and the output that arrived below while it held. The patches ask it before NVDA moves the
+  tether or the review cursor to the caret. See review-flow-plan.md, decision 8, and
+  [terminal-plan.md](terminal-plan.md).
+- `terminalReading.py` — the overlay class every terminal is given, its commands, and watching
+  its caret, Enter and output. Reading lines and moving the review cursor to one are here too.
+- `terminalPanes.py` — the terminal panes known: each one's marks and timers, by its UIA runtime
+  id, carried on where the terminal gives a pane a new one. `reset` forgets them all.
+- `terminalMarks.py` — the marks, where each Enter's output starts, and finding them again in
+  the terminal's text as it scrolls. NVDA free.
+- `terminalLayout.py` — the layout a terminal offers the app layout host, and the input line's
+  region. `layoutHost` is how the terminal code asks whether that layout is up.
+- `terminalCopy.py` — the HTML of the browse mode copies. NVDA free.
 - `keyLayers.py` — layered keys, the model: layers, the fall through chain, what a key does
   while one is on, the stored form and the default layers. NVDA free. See
   [layered-keys-plan.md](layered-keys-plan.md).

@@ -18,7 +18,7 @@ import textInfos
 from braille.regions.textInfo import TextInfoRegion
 from logHandler import log
 
-from . import reviewHold
+from . import reviewHold, terminalPanes
 
 if TYPE_CHECKING:
 	from .appLayoutHost import AppLayoutHost
@@ -184,9 +184,7 @@ class InputLineRegion(TextInfoRegion):
 			self.brailleCells = list(self.brailleCells)
 			self.brailleCells[caret] |= CARET_DOTS
 		try:
-			from .terminalReading import paneKey
-
-			below = reviewHold.hasOutputBelow(self.obj, paneKey(self.obj))
+			below = reviewHold.hasOutputBelow(self.obj, terminalPanes.paneKey(self.obj))
 		except Exception:
 			log.debugWarning("BrlMultiline: could not tell whether output is below the reader", exc_info=True)
 			below = False

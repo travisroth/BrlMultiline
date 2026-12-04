@@ -108,7 +108,7 @@ def forgetOutput() -> None:
 def noteOutput(obj, key) -> None:
 	"""Output arrived in a pane: remember it where the hold is holding the reader's place there.
 
-	:param key: the pane's key, from `terminalReading.paneKey`.
+	:param key: the pane's key, from `terminalPanes.paneKey`.
 	"""
 	if isHolding(obj):
 		_outputWhileHeld.add(key)

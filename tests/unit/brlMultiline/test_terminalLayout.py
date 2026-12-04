@@ -18,7 +18,7 @@ installStubs()
 # The terminal overlay's stand-ins, NVDAObjects among them, come with its tests.
 from .test_terminalReading import terminalReading  # noqa: E402, I001
 
-from brlMultiline import appLayout, objectMonitor, reviewHold, terminalLayout  # noqa: E402
+from brlMultiline import appLayout, objectMonitor, reviewHold, terminalLayout, terminalPanes  # noqa: E402
 
 Area = appLayout.DisplayArea
 
@@ -180,7 +180,7 @@ class TestTheInputLine(unittest.TestCase):
 	def test_outputBelowTheHeldReaderMarksTheRowsLastCell(self):
 		self.holding = True
 		reviewHold.noteOutput(self.terminal, "pane")
-		with mock.patch.object(terminalReading, "paneKey", return_value="pane"):
+		with mock.patch.object(terminalPanes, "paneKey", return_value="pane"):
 			region = self.region(width=20)
 		self.assertEqual(len(region.brailleCells), 20)
 		self.assertEqual(region.brailleCells[-1], terminalLayout.OUTPUT_BELOW_CELL)
@@ -195,7 +195,7 @@ class TestTheInputLine(unittest.TestCase):
 		buffer = types.SimpleNamespace(segmentForKey=lambda key: segment if key == "appLayout.1" else None)
 		monitor = objectMonitor.ObjectMonitor(terminalLayout.InputLine(self.terminal, 64), "appLayout.1")
 		with (
-			mock.patch.object(terminalReading, "paneKey", return_value="pane"),
+			mock.patch.object(terminalPanes, "paneKey", return_value="pane"),
 			mock.patch("braille.handler", types.SimpleNamespace(mainBuffer=buffer), create=True),
 		):
 			(region,) = monitor.buildRegions()
@@ -203,7 +203,7 @@ class TestTheInputLine(unittest.TestCase):
 		self.assertEqual(region.brailleCells[-1], terminalLayout.OUTPUT_BELOW_CELL)
 
 	def test_noMarkWithoutOutputOrWithoutTheHold(self):
-		with mock.patch.object(terminalReading, "paneKey", return_value="pane"):
+		with mock.patch.object(terminalPanes, "paneKey", return_value="pane"):
 			self.holding = True
 			self.assertNotIn(terminalLayout.OUTPUT_BELOW_CELL, self.region().brailleCells)
 			self.holding = False
@@ -234,12 +234,12 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 		terminal.windowHandle = 9
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminalReading.noteOutput(terminal)
-			self.assertTrue(reviewHold.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+			self.assertTrue(reviewHold.hasOutputBelow(terminal, terminalPanes.paneKey(terminal)))
 
 	def test_onlyWindowsTerminalsOutputNotificationsAreOutput(self):
 		terminal = object.__new__(terminalReading.TerminalReading)
 		terminal.windowHandle = 9
-		key = terminalReading.paneKey(terminal)
+		key = terminalPanes.paneKey(terminal)
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminal.event_UIA_notification(displayString="3 results", activityId="SearchResults")
 			self.assertFalse(reviewHold.hasOutputBelow(terminal, key))
@@ -252,7 +252,7 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminalReading.noteOutput(terminal)
 			terminalReading.stop()
-			self.assertFalse(reviewHold.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+			self.assertFalse(reviewHold.hasOutputBelow(terminal, terminalPanes.paneKey(terminal)))
 
 
 class TestTheBandAboveTheInputLine(unittest.TestCase):
@@ -367,7 +367,7 @@ class TestReviewOfPhase5(unittest.TestCase):
 		self.addCleanup(terminalReading.stop)
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminalReading.noteCaret(terminal)
-			self.assertFalse(reviewHold.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+			self.assertFalse(reviewHold.hasOutputBelow(terminal, terminalPanes.paneKey(terminal)))
 
 	def test_theMarkGoesWhenTheHoldEndsUnasked(self):
 		"""No refresh between two holds asks, so ending the hold has to forget."""
@@ -379,7 +379,7 @@ class TestReviewOfPhase5(unittest.TestCase):
 	def test_theMarkAndItsBlanksDoNotRoute(self):
 		with (
 			mock.patch.object(reviewHold, "isHolding", return_value=True),
-			mock.patch.object(terminalReading, "paneKey", return_value="pane"),
+			mock.patch.object(terminalPanes, "paneKey", return_value="pane"),
 		):
 			reviewHold.noteOutput(self.terminal, "pane")
 			region = self.region()

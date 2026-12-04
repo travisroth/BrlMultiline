@@ -17,7 +17,7 @@ installStubs()
 # First, for the stand-ins it sets up for NVDA's object classes.
 from .test_terminalReading import TerminalPositions, TextTerminal  # noqa: E402, I001
 
-from brlMultiline import terminalMarks, terminalReading  # noqa: E402
+from brlMultiline import terminalMarks, terminalPanes, terminalReading  # noqa: E402
 from brlMultiline.terminalMarks import Outcome, Pane  # noqa: E402
 
 SESSION = r"""(1/1) Stage addition [y,n,q,a,d,e,p,?]? q
@@ -143,7 +143,7 @@ class TestMovingInTheSession(TerminalPositions):
 		super().setUp()
 		rows = [line.ljust(WIDTH) + "\r\n" for line in LINES[:-1]] + [LINES[-1]]
 		self.terminal = TextTerminal(rows)
-		self.raw, self.lines = terminalReading.readAll(self.terminal)
+		self.raw, self.lines = terminalPanes.readAll(self.terminal)
 
 	def test_theTextReadsAsTheSession(self):
 		self.assertEqual(self.lines, LINES)
