@@ -15,6 +15,8 @@ import json
 import os
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from . import _stubs
 from ._stubs import installStubs
@@ -36,6 +38,7 @@ sys.path.insert(
 
 from pinBuffer import PinBuffer  # noqa: E402
 
+from brlMultiline import glyphs, layoutDraw  # noqa: E402
 from brlMultiline.layoutCollect import Collector  # noqa: E402
 from brlMultiline.layoutDraw import (  # noqa: E402
 	MIN_BOX,
@@ -1135,6 +1138,196 @@ class FakePlacedDocument(FakeDocument):
 				return start, start + 5
 
 		return Info()
+
+
+class TestOverviewDetails(unittest.TestCase):
+	"""Key letters stay with their areas, counts in one box do not overlap, and the tab count's word
+	is NVDA's own."""
+
+	def setUp(self):
+		_stubs.callAfterQueue.discard()
+
+	def test_keyLettersStayWithTheirAreas(self):
+		fixture = TestDrillingInAndBackingOut()
+		fixture.setUp()
+		self.addCleanup(fixture.doCleanups)
+		given = dict(fixture.state.keys)
+		original = fixture.mode.source.note
+		fixture.pressOn("main")
+		fixture.plugin.script_layoutDrillIn(None)
+		self.assertTrue(given)
+		self.assertEqual({k: fixture.state.keys[k] for k in given}, given)
+		fixture.plugin.script_layoutBackOut(None)
+		self.assertEqual(fixture.mode.source.note, original)
+
+	def test_aFollowingCountDoesNotOverlapAStackedNumberAboveABottomLabel(self):
+		region = Region("area", "", Box(0, 0, 1000, 800), "geometry")
+		box = layoutDraw.DrawnBox(region, Box(0, 0, 21, 40), 1, key="a", labelAt=Box(2, 34, 2, 4))
+		# Four digits plus a numeric indicator, followed by one digit plus
+		# its indicator. Real shapes from the shipped glyph vocabulary.
+		counts = [
+			layoutDraw._Count(
+				"1000 fields", [0x3C, 0x01, 0x1A, 0x1A, 0x1A], shape=glyphs.patternRows(glyphs.EDIT.dots),
+			),
+			layoutDraw._Count("1 button", [0x3C, 0x01], shape=glyphs.patternRows(glyphs.BUTTON.dots)),
+		]
+		layoutDraw._placeDetails(box, counts)
+		self.assertEqual(len(box.details), 2, "This fixture must place both counts.")
+		numberMarks = []
+		for text, _, marks in box.details:
+			for left, top, ink in marks:
+				width = len(ink[0]) if isinstance(ink[0], str) else len(ink) * 3 - 1
+				numberMarks.append((text, Box(left, top, width, 4)))
+		collisions = [
+			(aName, bName, a.intersection(b))
+			for i, (aName, a) in enumerate(numberMarks)
+			for bName, b in numberMarks[i + 1 :]
+			if aName != bName and a.intersection(b)
+		]
+		self.assertEqual(
+			collisions, [], "The cursor followed the lower word while the next line is the upper number.",
+		)
+
+	def test_theTabWordFallsBackToNvdasLocalizedRoleName(self):
+		from brlMultiline import layoutOverview as module
+
+		roles = SimpleNamespace(
+			**{
+				name: SimpleNamespace(name=name, displayString="onglet" if name == "TAB" else name.lower())
+				for name in ("LINK", "BUTTON", "EDITABLETEXT", "TAB", "SECTION")
+			},
+		)
+		# NVDA has no TAB entry in braille.labels.roleLabels; its own
+		# braille property renderer uses Role.TAB.displayString instead.
+		with (
+			mock.patch.object(sys.modules["controlTypes"], "Role", roles),
+			mock.patch.object(module, "findSurface", return_value=None),
+		):
+			style = module.countStyle()
+		self.assertEqual(
+			style.words["tabs"], "onglet", "The fallback stayed English instead of matching NVDA.",
+		)
+
+
+class TestLiveCollectionAndDrawing(unittest.TestCase):
+	"""Tabs are not fields, a form hidden under a sticky header is not drawn on screen, and a drawing
+	does not move into a buffer that replaced its own."""
+
+	VIEW = Box(0, 0, 1000, 800)
+
+	def setUp(self):
+		_stubs.callAfterQueue.discard()
+
+	def test_tabsFoundAsFormFieldsAreNotCountedAsFields(self):
+		# NVDA gecko_ia2._searchableAttribsForNodeType("formField") includes PAGETAB.
+		main = FakeItem(
+			(1, 1),
+			0,
+			1000,
+			FakeObject("LANDMARK", (0, 100, 1000, 800), attributes={"xml-roles": "main"}),
+		)
+		tabs = [
+			FakeItem(
+				(1, 40 + i),
+				10 + i,
+				11 + i,
+				FakeObject("TAB", (100 + 130 * i, 250, 120, 40)),
+			)
+			for i in range(3)
+		]
+		document = FakeDocument({"landmark": [main], "tab": tabs, "formField": tabs})
+		got = []
+		run(Collector(document, lambda payload, why: got.append(payload)))
+		record = next(r for r in got[0]["candidates"]["records"] if r["type"] == "landmark")
+		self.assertEqual(record["tabs"], 3)
+		self.assertEqual(record["fields"], 0, "The same three tabs were also called three input fields.")
+
+	def test_aFormCoveredByAStickyHeaderIsNotDrawnOnScreen(self):
+		banner = Region(
+			"banner",
+			"",
+			Box(0, 35, 1000, 100),
+			"landmark",
+			screenBox=Box(0, 0, 1000, 100),
+		)
+		form = Region(
+			"form",
+			"Covered form",
+			Box(0, 520, 1000, 50),
+			"landmark",
+			screenBox=Box(0, 20, 1000, 50),
+		)
+		main = Region(
+			"main",
+			"",
+			Box(0, 135, 1000, 1500),
+			"landmark",
+			children=[form],
+			screenBox=Box(0, -365, 1000, 1500),
+		)
+		page = Region("page", "", Box(0, 0, 1000, 1635), "page", children=[banner, main], scroll=500)
+		onPage = compose(
+			PinBuffer,
+			page,
+			96,
+			100,
+			"page",
+			self.VIEW,
+			translate,
+			3,
+		)
+		self.assertIn(form, [b.region for b in onPage.walk()])
+		onScreen = composeFitting(
+			PinBuffer,
+			page,
+			96,
+			40,
+			"screen",
+			self.VIEW,
+			translate,
+			3,
+		)
+		self.assertNotIn(
+			form,
+			[b.region for b in onScreen.walk()],
+			"The parent was clipped below the sticky header, but its occluded child was enlarged to fill it.",
+		)
+
+	def test_aNewBufferInTheSameDocumentCannotUseOldAnchors(self):
+		fixture = TestMovingToAnArea()
+		fixture.setUp()
+		self.addCleanup(fixture.doCleanups)
+		fixture.plugin.graphicsMode.newBuffer = PinBuffer
+		fixture.document.documentConstantIdentifier = "https://example.com/old"
+		fixture.document.VBufHandle = 1
+		page = Region(
+			"page",
+			"",
+			self.VIEW,
+			"page",
+			children=[
+				Region("main", "Original area", self.VIEW, "landmark", start=120),
+			],
+		)
+		drawing = fixture.plugin.layouts.drawingFor(
+			page,
+			"screen",
+			self.VIEW,
+			(96, 32),
+			"layout",
+			fixture.document,
+		)
+		# A refresh or SPA transition can keep the treeInterceptor object while
+		# replacing its buffer/content. The old integer offset remains valid,
+		# but now belongs to unrelated content, so range checks cannot help.
+		fixture.document.documentConstantIdentifier = "https://example.com/new"
+		fixture.document.VBufHandle = 2
+		drawing.activateAt(5, 20)
+		self.assertEqual(
+			fixture.document.selections,
+			[],
+			"The stale drawing navigated to offset 120 in a replacement buffer on the same document object.",
+		)
 
 
 if __name__ == "__main__":

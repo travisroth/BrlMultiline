@@ -677,5 +677,56 @@ class TestRealPages(unittest.TestCase):
 		self.assertEqual(columns[1].kind, "main", "the middle cell has the id main")
 
 
+class TestFormsBlocksAndTabs(unittest.TestCase):
+	"""A plain form role is a form, uncovered blocks keep their counts, and wrapped tabs are one strip."""
+
+	VIEW = Box(0, 0, 1000, 800)
+
+	def test_aPlainFormRoleIsAFormWithoutXmlRoles(self):
+		fields = [Node("editabletext", Box(100, 150 + 80 * i, 300, 40)) for i in range(3)]
+		form = Node("form", Box(80, 100, 500, 400), tag="form", children=fields)
+		nav = Node("landmark", Box(0, 0, 1000, 60), landmark="navigation", links=5)
+		page = findRegions(Node("document", children=[nav, form]), self.VIEW, scroll=0)
+		found = next(r for r in page.walk() if r.node is form)
+		self.assertEqual(found.fields, 3)
+		self.assertEqual(
+			found.kind, "form", "The authoritative form role was ignored without xml-roles=form.",
+		)
+
+	def test_uncoveredBlocksKeepTheirFieldAndButtonCounts(self):
+		nav = Node("landmark", Box(0, 0, 1000, 60), landmark="navigation", links=5)
+		leaves = [
+			Node("editabletext" if i < 6 else "button", Box(100, 100 + 75 * i, 600, 75), start=100 + i)
+			for i in range(8)
+		]
+		page = findRegions(Node("document", children=[nav, *leaves]), self.VIEW, scroll=0)
+		uncovered = [r for r in page.children if r.kind != "navigation"]
+		self.assertEqual(len(uncovered), 1)
+		self.assertEqual(
+			(uncovered[0].fields, uncovered[0].buttons),
+			(6, 2),
+			"The no-gutter fallback created a block but discarded every control count.",
+		)
+
+	def test_tabsInPlainWrappersAreStillGrouped(self):
+		items = [
+			Node(
+				"listitem",
+				Box(100 + 130 * i, 200, 120, 40),
+				children=[
+					Node("tab", Box(100 + 130 * i, 200, 120, 40), start=10 + i),
+				],
+			)
+			for i in range(4)
+		]
+		# The accessible-tree fallback preserves these wrappers on a page
+		# without real landmarks; an id can still identify its main area.
+		main = Node("section", Box(0, 0, 1000, 800), id="main", children=items)
+		page = findRegions(Node("document", children=[main]), self.VIEW, scroll=0)
+		strips = [r for r in page.walk() if r.kind == "tabs"]
+		self.assertEqual(len(strips), 1, "Each plain wrapper prevents its tab joining the other tabs.")
+		self.assertEqual(strips[0].tabs, 4)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -11,18 +11,25 @@ kept free of NVDA for testing, had no translation at all.
 """
 
 import ast
+import builtins
 import contextlib
 import json
 import os
 import re
+import runpy
+import sys
 import unittest
+from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest import mock
 
 from ._stubs import installStubs
 
 installStubs()
 
-from brlMultiline import i18n, layoutDraw, layoutRegions  # noqa: E402
+from . import test_keyLayerDialog as editorHarness  # noqa: E402
+
+from brlMultiline import i18n, keyLayerDispatch, keyLayers, layoutDraw, layoutRegions  # noqa: E402
 from brlMultiline.appRegions import findAppRegions  # noqa: E402
 from brlMultiline.layoutRegions import Box, Region, countWords, kindName, searchWords, whereWords  # noqa: E402
 
@@ -193,6 +200,89 @@ class TestSearchInTheReadersLanguage(unittest.TestCase):
 		self.assertEqual(layoutRegions.words("siteSearch-box"), ["site", "search", "box"])
 		with mock.patch.object(layoutRegions, "pgettext", lambda context, message: "поиск"):
 			self.assertTrue(layoutRegions.mentionsSearch("Поиск по сайту"))
+
+
+class TestSearchWordsWithMarks(unittest.TestCase):
+	"""A search word is matched whole, however its accents and vowel marks are composed."""
+
+	def test_canonicallyEquivalentAccentedTextIsASearch(self):
+		# Same word, composed in the catalogue and decomposed in provider text.
+		with mock.patch.object(layoutRegions, "pgettext", return_value="búsqueda"):
+			self.assertTrue(layoutRegions.mentionsSearch("búsqueda"))
+			self.assertTrue(
+				layoutRegions.mentionsSearch("bu\u0301squeda"),
+				"Combining accents split an otherwise identical search word.",
+			)
+
+	def test_combiningMarksDoNotSplitASearchWord(self):
+		# U+094B is a vowel mark. The entire word must remain one token;
+		# splitting it turns the configured prefix into isolated letters.
+		with mock.patch.object(layoutRegions, "pgettext", return_value="खोज"):
+			self.assertTrue(layoutRegions.mentionsSearch("खोज"))
+			self.assertFalse(
+				layoutRegions.mentionsSearch("खाना"),
+				"An unrelated word matched only because the search prefix was split.",
+			)
+
+
+class TestLayerText(unittest.TestCase):
+	"""The shipped layers' names and the layer dialog's errors are translated; a reader's own names are not."""
+
+	def test_shippedLayerNamesAreTranslatedButReadersAreNot(self):
+		def translate(text):
+			return "Translated Graphics" if text == "Graphics" else text
+
+		with ExitStack() as stack:
+			for module in (i18n, keyLayers, keyLayerDispatch):
+				stack.enter_context(mock.patch.object(module, "_", translate, create=True))
+				stack.enter_context(
+					mock.patch.object(module, "pgettext", lambda context, text: translate(text), create=True),
+				)
+			shipped = keyLayers.LayerSet(
+				keyLayers.MONARCH,
+				tuple(keyLayers.defaultLayers(keyLayers.MONARCH, "globalPlugins.brlMultiline")),
+			)
+			shown = keyLayerDispatch.layerName(shipped.get("graphics"))
+			custom = keyLayerDispatch.layerName(keyLayers.newLayer(keyLayers.MONARCH, "custom", "Graphics"))
+		self.assertEqual(shown, "Translated Graphics", "The shipped layer's name bypassed gettext.")
+		self.assertEqual(
+			custom, "Graphics", "A user-written name must not be translated as application text.",
+		)
+
+	def test_aLayersPropertiesErrorHasNoEnglishReasonInIt(self):
+		fixture = editorHarness.EditorTestCase()
+		fixture.setUp()
+		self.addCleanup(fixture.doCleanups)
+		editor = fixture.editor
+		editor.newLayer("Chart")
+		editor.setProperties("Chart", "chart", False, keyLayers.STAYS_ON, "graphics", ())
+		editor.selectLayer("graphics")
+		with ExitStack() as stack:
+			for module in (i18n, keyLayers, editorHarness.dialog):
+				stack.enter_context(mock.patch.object(module, "_", _cross, create=True))
+			problem = editor.setProperties("Graphics", "graphics", False, keyLayers.STAYS_ON, "chart", ())
+		self.assertIsNotNone(problem)
+		self.assertNotIn(
+			"falls through in a circle",
+			problem,
+			"The translated dialog wrapper contains an untranslated validator message.",
+		)
+
+
+class TestI18nOutsideNvda(unittest.TestCase):
+	"""Run outside NVDA, the module's gettext falls back to giving the text back."""
+
+	def test_outsideNvdaTheInterpretersLastResultIsNotGettext(self):
+		unavailable = SimpleNamespace(
+			initTranslation=mock.Mock(side_effect=RuntimeError("not an installed add-on")),
+		)
+		with (
+			mock.patch.dict(sys.modules, {"addonHandler": unavailable}),
+			mock.patch.object(builtins, "_", 42, create=True),
+		):
+			namespace = runpy.run_path(os.path.join(ADDON, "globalPlugins", "brlMultiline", "i18n.py"))
+		self.assertTrue(callable(namespace["_"]), "Python's interactive last-result value became gettext.")
+		self.assertEqual(namespace["_"]("navigation"), "navigation")
 
 
 if __name__ == "__main__":

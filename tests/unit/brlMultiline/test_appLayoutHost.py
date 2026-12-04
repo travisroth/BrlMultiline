@@ -1,30 +1,26 @@
-# BrlMultiline: regressions from the review of 64197a4.
+# BrlMultiline: tests for the app layout host, through the plugin.
 # Part of the BrlMultiline add-on for NVDA.
 # Copyright (C) 2026 Travis Roth <travis@travisroth.com>
 # This file is covered by the GNU General Public License version 2.
 
-"""The five faults the review of 64197a4 found, each by the reviewer's reproduction.
+"""Tests for the app layout host: its sliced passes, the key it shows, and the flow in a layout.
 
-Taken from the reviewer's `review_regressions_64197a4.py`, which failed on 64197a4 and passes
-with the fixes. No NVDA, hardware or real mouse input; the clock is simulated. See "Review of
-64197a4" in `docs/design/app-layouts-plan.md`.
+The clock is simulated. See docs/design/app-layouts-plan.md.
 """
 
-import ctypes
-import sys
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
-from . import test_monitorRouting as routingHarness
 from . import test_plugin as harness
 
-from brlMultiline import appLayoutHost, monitorRouting  # noqa: E402
+from brlMultiline import appLayoutHost  # noqa: E402
 
 import api  # noqa: E402
 
 
 class LayoutCase(harness.PluginTestCase):
+	"""A chat application whose layout the host shows, with the plugin around it."""
+
 	def setUp(self):
 		super().setUp()
 		harness.CONFIG["appLayouts"] = True
@@ -52,8 +48,8 @@ class LayoutCase(harness.PluginTestCase):
 		self.show()
 
 
-class TestSlicedPassesFinish(LayoutCase):
-	"""Finding 2: a pass that ran out started another rotation rather than finishing."""
+class TestSlicedPasses(LayoutCase):
+	"""A change is read in passes sliced to the time allowed, each reading every pane once and ending."""
 
 	def test_oneChangeStopsSchedulingAfterAWholePass(self):
 		self.threePanes()
@@ -106,8 +102,8 @@ class TestSlicedPassesFinish(LayoutCase):
 		self.assertTrue(pinReads)
 
 
-class TestTheKeyShownIsKept(LayoutCase):
-	"""Finding 3: a key changed on the same Python object was read off it on both sides."""
+class TestTheKeyShown(LayoutCase):
+	"""A key shown is kept as it was, so a key changed on the same object replaces its monitor."""
 
 	def test_aKeyChangedInPlaceReplacesTheMonitor(self):
 		self.messages.brlMultilineShowKey = "message A"
@@ -119,8 +115,8 @@ class TestTheKeyShownIsKept(LayoutCase):
 		self.assertIsNot(self.host.liveMonitors()["appLayout.0"], old)
 
 
-class TestTheFlowTurnsOverInALayout(LayoutCase):
-	"""Finding 5: the flow setting was not answered while a layout asking for it was up."""
+class TestTheFlowInALayout(LayoutCase):
+	"""The flow setting is answered while a layout asking for the flow is up."""
 
 	def mailLayout(self):
 		self.app.answer = {
@@ -149,55 +145,6 @@ class TestTheFlowTurnsOverInALayout(LayoutCase):
 		self.show()
 		self.plugin.script_toggleFlow(None)
 		self.assertIsNone(self.plugin.flowBand)
-
-
-class TestRoutingIsSafe(routingHarness.RoutingTestCase):
-	"""Findings 1 and 4: what a click is checked against, and text clicked where it is not."""
-
-	def test_textWithoutAPointGetsItsCaretRatherThanAClick(self):
-		obj = routingHarness.FakeObject()
-		info = routingHarness.FakeInfo(point=None, objectAtStart=obj)
-		monitorRouting.goTo(monitorRouting.Target(obj=obj, info=info))
-		self.settle()
-		self.assertEqual(self.desktop.clicks, [])
-		self.assertTrue(info.caretPlaced)
-
-	def test_anotherControlInTheSameWindowIsNotAHit(self):
-		target = routingHarness.FakeObject(windowHandle=7)
-		other = routingHarness.FakeObject(windowHandle=7)
-		accessibleDesktop = SimpleNamespace(objectFromPoint=lambda x, y: other)
-		with (
-			mock.patch.object(
-				ctypes,
-				"windll",
-				SimpleNamespace(user32=SimpleNamespace(WindowFromPoint=lambda point: 7)),
-				create=True,
-			),
-			mock.patch.dict(
-				sys.modules,
-				{"winUser": SimpleNamespace(isDescendantWindow=lambda parent, child: parent == child)},
-			),
-			mock.patch.object(api, "getDesktopObject", return_value=accessibleDesktop, create=True),
-		):
-			self.assertFalse(monitorRouting._Desktop().isTheTargetsAt(target, (130, 210)))
-
-	def test_theControlItselfIsAHit(self):
-		target = routingHarness.FakeObject(windowHandle=7)
-		accessibleDesktop = SimpleNamespace(objectFromPoint=lambda x, y: target)
-		with (
-			mock.patch.object(
-				ctypes,
-				"windll",
-				SimpleNamespace(user32=SimpleNamespace(WindowFromPoint=lambda point: 7)),
-				create=True,
-			),
-			mock.patch.dict(
-				sys.modules,
-				{"winUser": SimpleNamespace(isDescendantWindow=lambda parent, child: parent == child)},
-			),
-			mock.patch.object(api, "getDesktopObject", return_value=accessibleDesktop, create=True),
-		):
-			self.assertTrue(monitorRouting._Desktop().isTheTargetsAt(target, (130, 210)))
 
 
 if __name__ == "__main__":

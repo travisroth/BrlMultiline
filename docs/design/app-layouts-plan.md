@@ -369,7 +369,8 @@ scheduler, `AppLayoutHost.refreshInTurn`.
 ## Review of 64197a4
 
 Five faults found by review, each reproduced by the reviewer's failing test before it was fixed.
-The tests are in `test_review64197a4.py`.
+The tests are in `test_appLayoutHost.py`, and for routing in `TestRoutingIsSafe` in
+`test_monitorRouting.py`.
 
 1. **The click was checked against the window, not the control.** In a browser, and in any
    application drawing its own controls, every control shares one window, so a matching window

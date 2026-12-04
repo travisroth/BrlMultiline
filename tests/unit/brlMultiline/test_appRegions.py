@@ -294,3 +294,48 @@ class TestDrawingAnApplication(unittest.TestCase):
 		said = overview.describeAt(strip.rect.left + 1, strip.rect.top + 1)
 		self.assertTrue(said.startswith("tabs, across the top"), said)
 		self.assertIn("3 tabs", said)
+
+
+class TestWhatAnApplicationsLayoutKeeps(unittest.TestCase):
+	"""An application's areas count only the controls inside them, and keep a large plain editor."""
+
+	def test_countsLeaveOutControlsMarkedOutside(self):
+		button = element
+		pane = button(
+			"Pane",
+			(0, 0, 400, 300),
+			"Options",
+			children=[
+				button("Button", (20, 20, 100, 40), "Visible"),
+				# The probe removes rect and sets outside when an element falls
+				# entirely outside the rectangle of its containing area.
+				{
+					"type": "Button",
+					"name": "Outside",
+					"outside": True,
+					"fullRect": [500, 20, 100, 40],
+					"children": [],
+				},
+			],
+		)
+		page = findAppRegions(window(pane))
+		self.assertEqual(
+			page.children[0].buttons, 1, "An invisible outside control inflated the area's count.",
+		)
+
+	def test_aLargePlainEditControlIsKept(self):
+		edit = element(
+			"Edit", (0, 40, 1000, 620), className="Edit", focusable=True, runtimeId=[42, 99],
+		)
+		page = findAppRegions(
+			window(
+				element("MenuBar", (0, 0, 1000, 40), items={"MenuItem": 3}),
+				edit,
+				element("StatusBar", (0, 660, 1000, 40)),
+			),
+			focusPath=[[42, 99]],
+		)
+		self.assertTrue(
+			any(r.record is edit for r in page.walk()),
+			"The application has only menu/status bars in its layout; its main editor is missing.",
+		)

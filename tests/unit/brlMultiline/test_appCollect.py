@@ -8,6 +8,7 @@ import os
 import sys
 import types
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from . import _stubs
@@ -509,3 +510,134 @@ class TestMovingToAnAreaOfAWindow(unittest.TestCase):
 		self.move(None, None)
 		self.assertIn("The window has changed; read its layout again", _stubs.flashedMessages)
 		self.assertTrue(self.mode.active)
+
+
+class TestCollectingWithinTheBudget(unittest.TestCase):
+	"""Hidden subtrees do not spend the node budget, and a failed read is not passed off as complete."""
+
+	def setUp(self):
+		_stubs.callAfterQueue.discard()
+		FakeElement.asked = []
+
+	def gather(self, root, allowFailure=False):
+		got = []
+		window = SimpleNamespace(windowHandle=5, location=(0, 0, 1000, 700))
+		with mock.patch.dict(sys.modules, {"UIAHandler": fakeUIA(root)}):
+			run(
+				appCollect.AppCollector(window, None, lambda payload, why: got.append((payload, why))),
+			)
+		self.assertEqual(len(got), 1)
+		if allowFailure:
+			return got[0]
+		self.assertIsNotNone(got[0][0], got)
+		return got[0][0]
+
+	def test_hiddenSubtreesDoNotSpendTheBudgetBeforeVisibleAreas(self):
+		for hiddenKind in ("offscreen", "outside"):
+			with self.subTest(hidden=hiddenKind):
+				hidden = FakeElement(
+					"Pane",
+					(0, 0, 500, 600),
+					"Hidden",
+					[
+						FakeElement("Button", (10, 10 + i * 15, 100, 15), f"Hidden {i}")
+						for i in range(appCollect.MAX_NODES + 20)
+					],
+				)
+				if hiddenKind == "offscreen":
+					hidden.props[7] = True
+				else:
+					hidden.props[6] = (2000.0, 2000.0, 500.0, 600.0)
+				visible = FakeElement(
+					"Pane",
+					(500, 0, 500, 600),
+					"Visible main",
+					[FakeElement("Button", (520, 20, 100, 30), "Work")],
+				)
+				root = FakeElement("Window", (0, 0, 1000, 700), "App", [hidden, visible])
+				payload = self.gather(root)
+				page = findAppRegions(payload["window"], payload["windowRect"])
+				self.assertTrue(
+					any(r.label == "Visible main" for r in page.walk()),
+					"Invisible descendants exhausted the node budget and hid the visible work area.",
+				)
+
+	def test_aFailedSubtreeReadMarksTheResultIncomplete(self):
+		pane = FakeElement(
+			"Pane", (0, 0, 1000, 600), "Options", [FakeElement("Button", (20, 20, 100, 30), "Work")],
+		)
+		pane.BuildUpdatedCache = mock.Mock(side_effect=RuntimeError("provider disconnected"))
+		root = FakeElement("Window", (0, 0, 1000, 700), "App", [pane])
+		payload, reason = self.gather(root, allowFailure=True)
+		if payload is None:
+			self.assertTrue(reason, "An overall read failure must have a reason.")
+		else:
+			self.assertTrue(
+				payload["incomplete"], "A failed child read was presented as a complete empty subtree.",
+			)
+
+
+class TestMovingToAnAreaSafely(unittest.TestCase):
+	"""A move to an area is refused once the window in front has changed, or where the handle it
+	falls back on now belongs to another window."""
+
+	def setUp(self):
+		self.fixture = TestMovingToAnAreaOfAWindow()
+		self.fixture.setUp()
+		self.addCleanup(self.fixture.doCleanups)
+
+	def test_aWindowSwitchDuringLookupCancelsTheFocusMove(self):
+		fixture = self.fixture
+		target = FakeFound()
+
+		def lookup(hwnd, runtimeId):
+			# A slow cross-process lookup gives the user time to Alt+Tab.
+			fixture.front = SimpleNamespace(windowHandle=6)
+			return FakeFound()
+
+		with (
+			mock.patch.object(appCollect, "findElement", side_effect=lookup),
+			mock.patch.object(appCollect, "focusableWithin", return_value=target),
+		):
+			fixture.plugin.layouts.moveToAppArea(fixture.region, (5,))
+		self.assertEqual(
+			target.focused, 0, "The old application's area was focused after the foreground changed.",
+		)
+		self.assertTrue(fixture.mode.active, "A refused stale move should not tear down the drawing.")
+
+	def test_aReusedFallbackHandleOutsideTheOriginalWindowIsRefused(self):
+		fixture = self.fixture
+		fixture.region.record = {"hwnd": 77}
+		foreign = FakeFound()
+		foreign.CurrentNativeWindowHandle = 77
+		foreign.GetRuntimeId = lambda: [42, 6, 77]
+		target = FakeFound()
+		# Handle 77 is valid again, but now belongs to top-level window 6,
+		# not to the original window 5 whose overview is still being read.
+		user32 = SimpleNamespace(
+			IsWindow=lambda hwnd: hwnd in (5, 6, 77),
+			IsChild=lambda parent, child: parent == 6 and child == 77,
+			GetAncestor=lambda hwnd, flags: 6 if hwnd == 77 else hwnd,
+			GetForegroundWindow=lambda: 5,
+		)
+		uia = fakeUIA(None)
+		uia.handler.clientObject.ElementFromHandle = lambda hwnd: foreign if hwnd == 77 else None
+		with (
+			mock.patch.dict(
+				sys.modules,
+				{
+					"UIAHandler": uia,
+					"winUser": SimpleNamespace(
+						isDescendantWindow=lambda parent, child: parent == child
+						or user32.IsChild(parent, child),
+					),
+				},
+			),
+			mock.patch.object(appCollect.ctypes, "windll", SimpleNamespace(user32=user32), create=True),
+			mock.patch.object(appCollect, "findElement", return_value=None),
+			mock.patch.object(appCollect, "focusableWithin", return_value=target),
+		):
+			fixture.plugin.layouts.moveToAppArea(fixture.region, (5,))
+		self.assertEqual(
+			target.focused, 0, "IsWindow accepted a recycled handle in another application's window.",
+		)

@@ -113,7 +113,7 @@ pressed on, and a display can hold more than one.
 ## Review of 814bf39
 
 Five faults found by review, each reproduced by the reviewer's failing test before it was fixed.
-The tests are in `test_review814bf39.py`.
+The tests are in `test_pinQuickNav.py`.
 
 1. **A repeated key found the same item again.** The search started at the top of the window,
    which after a jump is the start of the block the item is in, so two links in one line found the

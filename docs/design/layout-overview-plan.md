@@ -232,7 +232,8 @@ control or an old application's pane is, is found by its window handle instead
 front or the element is gone.
 
 A sixth review, of commit 31ee6a9, found four more in reading a window and moving in it; the
-reviewer's tests are kept as `tests/unit/brlMultiline/test_layoutReview31ee6a9.py`:
+reviewer's tests are kept in `test_appCollect.py`, as `TestCollectingWithinTheBudget` and
+`TestMovingToAnAreaSafely`:
 
 1. The collector stopped at covered windows but went into offscreen elements and ones outside
    what holds them, which the rules then left out: an offscreen pane of eight hundred buttons
@@ -252,7 +253,8 @@ reviewer's tests are kept as `tests/unit/brlMultiline/test_layoutReview31ee6a9.p
    and not visibility, since a XAML island's input window is hidden by design.
 
 A fifth review, of commit e6667a4, found four more; the reviewer's tests are kept as
-`tests/unit/brlMultiline/test_layoutReviewE6667a4.py`:
+`TestOverviewDetails` in `test_layoutDraw.py` and `TestWhatAnApplicationsLayoutKeeps` in
+`test_appRegions.py`:
 
 1. A count stacked over a label at the bottom of a box left the next count reading on from the
    word's end, on the number's line, so the two overlapped. Now the next count reads on from
@@ -498,7 +500,8 @@ A second review, of those fixes, found three more, each a test in `TestReviewFol
    is settled bottom up at the end, as the earliest of a region's own and its children's.
 
 A third review, of the live collection and drawing at commit 7808507, found six more. The
-reviewer's own tests for them are kept as `tests/unit/brlMultiline/test_layoutLiveReview.py`:
+reviewer's own tests for them are kept as `TestLiveCollectionAndDrawing` in `test_layoutDraw.py`
+and `TestFormsBlocksAndTabs` in `test_layoutRegions.py`:
 
 1. An old drawing could move into a buffer that had been replaced: browse mode can read a page
    again, or a page can become another, under the same document object. Now the layout records

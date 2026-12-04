@@ -6,12 +6,18 @@
 """Routing in a monitored segment goes to what is pressed: a click where it would land on the
 target, the focus and caret where it would not. Windows is a stand-in throughout."""
 
+import ctypes
+import sys
 import types
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from ._stubs import callLaterQueue, flashedMessages, installStubs
 
 installStubs()
+
+import api  # noqa: E402
 
 from brlMultiline import monitorRouting  # noqa: E402
 from brlMultiline.monitorRouting import (  # noqa: E402
@@ -264,6 +270,56 @@ class TestGoingThere(RoutingTestCase):
 
 	def segmentShowing(self, region):
 		return types.SimpleNamespace(controller=types.SimpleNamespace(regionAt=lambda position: (region, 0)))
+
+
+class TestRoutingIsSafe(RoutingTestCase):
+	"""Text with no point on screen gets its caret rather than a click, and a click lands only on the
+	target control itself."""
+
+	def test_textWithoutAPointGetsItsCaretRatherThanAClick(self):
+		obj = FakeObject()
+		info = FakeInfo(point=None, objectAtStart=obj)
+		monitorRouting.goTo(monitorRouting.Target(obj=obj, info=info))
+		self.settle()
+		self.assertEqual(self.desktop.clicks, [])
+		self.assertTrue(info.caretPlaced)
+
+	def test_anotherControlInTheSameWindowIsNotAHit(self):
+		target = FakeObject(windowHandle=7)
+		other = FakeObject(windowHandle=7)
+		accessibleDesktop = SimpleNamespace(objectFromPoint=lambda x, y: other)
+		with (
+			mock.patch.object(
+				ctypes,
+				"windll",
+				SimpleNamespace(user32=SimpleNamespace(WindowFromPoint=lambda point: 7)),
+				create=True,
+			),
+			mock.patch.dict(
+				sys.modules,
+				{"winUser": SimpleNamespace(isDescendantWindow=lambda parent, child: parent == child)},
+			),
+			mock.patch.object(api, "getDesktopObject", return_value=accessibleDesktop, create=True),
+		):
+			self.assertFalse(monitorRouting._Desktop().isTheTargetsAt(target, (130, 210)))
+
+	def test_theControlItselfIsAHit(self):
+		target = FakeObject(windowHandle=7)
+		accessibleDesktop = SimpleNamespace(objectFromPoint=lambda x, y: target)
+		with (
+			mock.patch.object(
+				ctypes,
+				"windll",
+				SimpleNamespace(user32=SimpleNamespace(WindowFromPoint=lambda point: 7)),
+				create=True,
+			),
+			mock.patch.dict(
+				sys.modules,
+				{"winUser": SimpleNamespace(isDescendantWindow=lambda parent, child: parent == child)},
+			),
+			mock.patch.object(api, "getDesktopObject", return_value=accessibleDesktop, create=True),
+		):
+			self.assertTrue(monitorRouting._Desktop().isTheTargetsAt(target, (130, 210)))
 
 
 if __name__ == "__main__":
