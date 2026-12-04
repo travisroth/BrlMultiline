@@ -11,7 +11,7 @@ import types
 import unittest
 from unittest import mock
 
-from ._stubs import installStubs
+from ._stubs import callLaterQueue, installStubs
 
 installStubs()
 
@@ -126,6 +126,8 @@ class TestDrawingTheInputLineAgain(unittest.TestCase):
 		for patch in patches_:
 			patch.start()
 			self.addCleanup(patch.stop)
+		callLaterQueue.pending.clear()
+		self.addCleanup(terminalLayout.stop)
 
 	def test_theTerminalsLayoutIsToldTheFocusChanged(self):
 		terminalLayout.redrawInputLine(self.terminal)
@@ -144,6 +146,35 @@ class TestDrawingTheInputLineAgain(unittest.TestCase):
 		self.host.isUp = False
 		terminalLayout.redrawInputLine(self.terminal)
 		self.host.contentChanged.assert_not_called()
+
+	def test_theLineIsDrawnOnceMoreAfterTheBurst(self):
+		"""For a caret the terminal moves after it has shown the text, with no event to say so."""
+		terminalLayout.redrawInputLine(self.terminal)
+		terminalLayout.redrawInputLine(self.terminal)
+		(trailing,) = callLaterQueue.pending
+		self.assertEqual(trailing.milliseconds, terminalLayout.TRAILING_REDRAW_MS)
+		self.assertEqual(self.host.contentChanged.call_count, 2)
+		callLaterQueue.fire()
+		self.assertEqual(self.host.contentChanged.call_count, 3)
+		self.assertEqual(callLaterQueue.pending, [])
+
+	def test_theLineIsNotDrawnOnceMoreForAPaneNoLongerTheFocus(self):
+		terminalLayout.redrawInputLine(self.terminal)
+		with mock.patch.object(terminalLayout.api, "getFocusObject", return_value=object()):
+			callLaterQueue.fire()
+		self.host.contentChanged.assert_called_once_with()
+
+	def test_theLineIsNotDrawnOnceMoreForAnotherLayout(self):
+		terminalLayout.redrawInputLine(self.terminal)
+		self.host.name = "chat"
+		callLaterQueue.fire()
+		self.host.contentChanged.assert_called_once_with()
+
+	def test_stoppingDropsTheDrawingStillToCome(self):
+		terminalLayout.redrawInputLine(self.terminal)
+		(trailing,) = callLaterQueue.pending
+		terminalLayout.stop()
+		self.assertTrue(trailing.stopped)
 
 
 class TestTheInputLine(unittest.TestCase):

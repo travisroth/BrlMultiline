@@ -65,6 +65,10 @@ too, and is a submission, which ends the hold."""
 _held = None
 """The terminal whose review position is held, or None."""
 
+_generation = 0
+"""Counts installs and removals, so work queued for the main thread before the add-on stopped or
+was reloaded is dropped. See `isCurrent`."""
+
 _outputWhileHeld: set = set()
 """The panes, by key, where output has arrived while the hold held the reader's place."""
 
@@ -227,11 +231,16 @@ def keepsTheHoldWhileTyping(gesture) -> bool:
 	"""
 	if terminalMarks.isSubmission(gesture) or not _shouldHoldWhileTyping():
 		return False
+	return isTyping(gesture)
+
+
+def isTyping(gesture) -> bool:
+	""":return: whether a gesture types or edits: a key with no command, which types itself, or one of
+	`TYPING_SCRIPTS` or `TYPING_PREFIXES`."""
 	name = scriptName(gesture)
 	if name is None:
 		return False
 	if not name:
-		# A key with no command types itself.
 		return hasattr(gesture, "mainKeyName")
 	return name in TYPING_SCRIPTS or name.startswith(TYPING_PREFIXES)
 
@@ -258,20 +267,27 @@ def _isTetheredToReviewByHand() -> bool:
 
 
 def decideExecuteGesture(gesture) -> bool:
-	"""NVDA's `decide_executeGesture` handler: end the hold on any gesture that is not reading, and
-	tell the terminal marks about an Enter that submits.
+	"""NVDA's `decide_executeGesture` handler: end the hold on any gesture that is not reading, tell
+	the terminal marks about an Enter that submits, and have the terminal's input line drawn again
+	for a key typed while its layout is up.
 
-	Runs in the keyboard hook, so the Enter is only passed on to the main thread. See
-	docs/design/terminal-plan.md, decisions 3 and 4.
+	Runs in the keyboard hook, so the Enter and the typing are only passed on to the main thread,
+	which reads the terminal. The typing is passed on because in some of NVDA's terminal modes no
+	event NVDA hears follows an edit that leaves the caret where it was, such as Delete. See
+	docs/design/terminal-plan.md, decisions 3 and 4, and "Review of the maintainability work".
 
 	:return: True always, since the gesture is never stopped, only noticed.
 	"""
+	from . import terminalLayout
+
 	try:
+		# The focus now, not when the main thread gets to it, which may be another pane.
 		if terminalMarks.isSubmission(gesture):
-			# The focus now, not when the main thread gets to it, which may be another pane.
-			wx.CallAfter(_noteSubmission, api.getFocusObject())
+			wx.CallAfter(_noteSubmission, api.getFocusObject(), _generation)
+		elif terminalLayout.layoutHost() is not None and isTyping(gesture):
+			wx.CallAfter(_noteTyping, api.getFocusObject(), _generation)
 	except Exception:
-		log.debugWarning("BrlMultiline: could not check a gesture for an Enter", exc_info=True)
+		log.debugWarning("BrlMultiline: could not check a gesture for an Enter or typing", exc_info=True)
 	if _held is not None:
 		try:
 			if not keepsTheHold(gesture) and not keepsTheHoldWhileTyping(gesture):
@@ -281,14 +297,30 @@ def decideExecuteGesture(gesture) -> bool:
 	return True
 
 
-def _noteSubmission(obj) -> None:
+def isCurrent(generation: int) -> bool:
+	""":return: whether work queued at this generation is still wanted: the add-on has neither
+	stopped nor been reloaded since."""
+	return generation == _generation
+
+
+def _noteSubmission(obj, generation: int) -> None:
 	from . import terminalReading
 
-	terminalReading.noteSubmission(obj)
+	if isCurrent(generation):
+		terminalReading.noteSubmission(obj)
+
+
+def _noteTyping(obj, generation: int) -> None:
+	from . import terminalLayout
+
+	if isCurrent(generation):
+		terminalLayout.redrawInputLine(obj)
 
 
 def install() -> None:
 	"""Start hearing gestures. Safe to call more than once."""
+	global _generation
+	_generation += 1
 	try:
 		import inputCore
 	except ImportError:
@@ -299,7 +331,9 @@ def install() -> None:
 
 
 def remove() -> None:
-	"""Stop hearing gestures and end the hold."""
+	"""Stop hearing gestures and end the hold. Work already queued for the main thread is dropped."""
+	global _generation
+	_generation += 1
 	end()
 	try:
 		import inputCore

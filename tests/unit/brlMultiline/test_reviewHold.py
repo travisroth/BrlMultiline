@@ -14,11 +14,11 @@ import types
 import unittest
 from unittest import mock
 
-from ._stubs import installStubs
+from ._stubs import callAfterQueue, installStubs
 
 installStubs()
 
-from brlMultiline import patches, reviewHold  # noqa: E402
+from brlMultiline import patches, reviewHold, terminalLayout  # noqa: E402
 
 from .test_reviewTether import BandUnderReview, reviewMode  # noqa: E402
 
@@ -225,6 +225,34 @@ class TestTypingWhileTheInputLineIsApart(HoldCleared):
 		self.assertTrue(self.press(keyFor("script_caret_moveByCharacter", "leftArrow")))
 		self.assertTrue(self.press(keyFor("script_caret_moveByLine", "upArrow")))
 		self.assertTrue(self.press(keyFor("script_flush_queuedChars", "tab")))
+
+	def test_typingAsksForTheInputLineOnTheMainThread(self):
+		"""Delete moves no caret, and the terminal may raise no event NVDA hears for it."""
+		callAfterQueue.discard()
+		self.press(keyFor("script_caret_deleteCharacter", "delete"))
+		with mock.patch.object(terminalLayout, "redrawInputLine") as redraw:
+			self.assertEqual(callAfterQueue.flush(), 1)
+		redraw.assert_called_once_with(self.terminal)
+
+	def test_aReadingKeyDoesNotAskForTheInputLine(self):
+		callAfterQueue.discard()
+		self.press(gestureFor("script_review_previousLine"))
+		self.assertEqual(callAfterQueue.pending, [])
+
+	def test_typingWithNoTerminalLayoutUpAsksForNothing(self):
+		callAfterQueue.discard()
+		self.host.isUp = False
+		self.press(keyFor(None))
+		self.assertEqual(callAfterQueue.pending, [])
+
+	def test_typingQueuedBeforeTheAddOnStoppedIsDropped(self):
+		callAfterQueue.discard()
+		self.press(keyFor(None))
+		reviewHold.remove()
+		self.addCleanup(reviewHold.install)
+		with mock.patch.object(terminalLayout, "redrawInputLine") as redraw:
+			callAfterQueue.flush()
+		redraw.assert_not_called()
 
 	def test_typingOnABrailleKeyboardKeepsTheHold(self):
 		self.assertTrue(self.press(gestureFor("script_braille_dots")))

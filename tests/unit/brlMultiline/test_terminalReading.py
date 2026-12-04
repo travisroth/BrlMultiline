@@ -486,6 +486,16 @@ class TestWatching(TerminalPositions):
 		reviewHold.decideExecuteGesture(types.SimpleNamespace(script=None))
 		self.assertEqual(len(callAfterQueue.pending), 1)
 
+	def test_anEnterQueuedBeforeShutdownLeavesNothingBehind(self):
+		reviewHold.decideExecuteGesture(KeyboardInputGesture())
+		terminalReading.stop()
+		reviewHold.remove()
+		self.addCleanup(reviewHold.install)
+		callAfterQueue.flush()
+		self.assertEqual(dict(terminalPanes._panes), {})
+		self.assertEqual(terminalPanes._timers, {})
+		self.assertEqual(callLaterQueue.pending, [])
+
 	def test_anEnterIsJudgedOnceOutputSettles(self):
 		self.pane.keepCopy(self.text, 0)
 		terminalReading.noteSubmission(self.terminal)
@@ -672,6 +682,23 @@ class TestPanesAcrossSwitches(unittest.TestCase):
 		with mock.patch.object(terminalReading, "copyAroundCaret", return_value=(self.lines, 3)):
 			callLaterQueue.fire()
 		self.assertEqual(terminalPanes._timers, {})
+
+	def test_aWaitingCommandKeepsItsTimeoutWhenItsPaneGetsANewId(self):
+		callLaterQueue.pending.clear()
+		terminalReading.noteSubmission(self.first)
+		old = {timer.args[0][0]: timer for timer in callLaterQueue.pending}
+		self.assertEqual(set(old), {"settle", "giveUp"})
+		self.replace(self.first)
+		again = self.pane((3, 4), self.lines)
+		self.assertIs(terminalPanes.paneOf(again), self.marked)
+		self.assertTrue(all(timer.stopped for timer in old.values()))
+		key = terminalPanes.paneKey(again)
+		self.assertEqual(set(terminalPanes._timers), {("settle", key), ("giveUp", key)})
+		for timer in callLaterQueue.pending:
+			name = timer.args[0][0]
+			self.assertLessEqual(timer.milliseconds, old[name].milliseconds)
+			self.assertGreater(timer.milliseconds, old[name].milliseconds - 1000)
+			self.assertIs(timer.args[3], again)
 
 	def test_aCaretMoveAsksUIAForThePaneOnce(self):
 		"""Each ask is a call into Windows Terminal, on every keystroke."""

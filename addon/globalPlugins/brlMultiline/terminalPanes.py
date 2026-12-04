@@ -12,7 +12,9 @@ built".
 
 from __future__ import annotations
 
+import time
 from collections import OrderedDict
+from dataclasses import dataclass
 
 import textInfos
 import wx
@@ -27,7 +29,18 @@ _panes: OrderedDict = OrderedDict()
 _paneObjects: dict = {}
 """The object each pane in `_panes` was last seen as, by its key."""
 _timers: dict = {}
-"""Each pane's running timers, by their name and the pane's key."""
+"""Each pane's running timers, as `PaneTimer`, by their name and the pane's key."""
+
+
+@dataclass
+class PaneTimer:
+	"""A pane's running timer, with what it runs and when, so it can be carried to the pane's new key."""
+
+	timer: wx.CallLater
+	deadline: float
+	"""When it fires, by `time.monotonic`."""
+	function: object
+	args: tuple
 
 
 def readAll(obj) -> tuple[str, list[str]]:
@@ -70,7 +83,17 @@ def _forgetPane(key) -> None:
 	"""Drop what is kept for a pane besides its marks: its object and its timers."""
 	_paneObjects.pop(key, None)
 	for timerKey in [timerKey for timerKey in _timers if timerKey[1] == key]:
-		_timers.pop(timerKey).Stop()
+		_timers.pop(timerKey).timer.Stop()
+
+
+def _carryTimers(obj, old, new) -> None:
+	"""Start a pane's running timers again under its new key, for what time each had left, so a
+	command waiting on output keeps its timeout."""
+	now = time.monotonic()
+	for (name, key), record in list(_timers.items()):
+		if key == old:
+			milliseconds = max(0, round((record.deadline - now) * 1000))
+			restartTimer(name, obj, milliseconds, record.function, *record.args, key=new)
 
 
 def isGone(obj) -> bool:
@@ -116,6 +139,7 @@ def adoptPane(obj, key) -> terminalMarks.Pane | None:
 		pane = _panes[other]
 		if pane.isNewestFound(lines):
 			del _panes[other]
+			_carryTimers(obj, other, key)
 			_forgetPane(other)
 			log.debug(f"BrlMultiline: a terminal pane known as {other} is now {key}")
 			return pane
@@ -150,9 +174,9 @@ def notePaneFocus(obj) -> None:
 
 def reset() -> None:
 	"""Stop every timer and forget every pane."""
-	for timer in _timers.values():
+	for record in _timers.values():
 		try:
-			timer.Stop()
+			record.timer.Stop()
 		except Exception:
 			log.debugWarning("BrlMultiline: could not stop a terminal timer", exc_info=True)
 	_timers.clear()
@@ -169,7 +193,8 @@ def restartTimer(name: str, obj, milliseconds: int, function, *args, key=None) -
 	cancelTimer(name, obj, pane)
 	timerKey = (name, pane)
 	cell: list = []
-	cell.append(wx.CallLater(milliseconds, _fire, timerKey, cell, function, obj, *args))
+	timer = wx.CallLater(milliseconds, _fire, timerKey, cell, function, obj, *args)
+	cell.append(PaneTimer(timer, time.monotonic() + milliseconds / 1000, function, args))
 	_timers[timerKey] = cell[0]
 
 
@@ -182,6 +207,6 @@ def _fire(timerKey, cell: list, function, obj, *args) -> None:
 
 def cancelTimer(name: str, obj, key=None) -> None:
 	"""Stop one of a pane's timers, if it is running."""
-	timer = _timers.pop((name, paneKey(obj) if key is None else key), None)
-	if timer is not None:
-		timer.Stop()
+	record = _timers.pop((name, paneKey(obj) if key is None else key), None)
+	if record is not None:
+		record.timer.Stop()

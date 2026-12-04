@@ -837,6 +837,31 @@ character or two seem missing. Three findings, each now fixed and tested.
    header and formula were read and then thrown away for the row. `CellDetails.appendText` now
    reads them only while NVDA's own update reads it, which a row drawn in its place never does.
 
+## Review of the maintainability work
+
+A review of the work that split the terminal code into modules found four places where the input
+line could still lag, or where queued work outlived its pane or the add-on.
+
+1. **Delete could still wait for the pin timer.** In Windows Terminal's notification mode NVDA
+   drops the terminal's `textChange` events, so an edit that leaves the caret in place reached no
+   handler. `reviewHold.decideExecuteGesture` now also passes a typing or editing key, by
+   `reviewHold.isTyping`, to the main thread while the terminal's layout is up, where
+   `terminalLayout.redrawInputLine` asks for the line. The hook reads only the plugin's
+   attributes, never UIA. Not yet confirmed on hardware in both NVDA terminal modes.
+2. **The caret could be drawn one character behind.** The change scheduler reads 50 ms after the
+   first event of a burst. Where the terminal moves its caret after that read, with no further
+   event, nothing read again until the pin timer. `redrawInputLine` now draws the line once more
+   `TRAILING_REDRAW_MS` (200 ms) after the last ask, where the terminal's layout is still up and
+   the pane still the focus. The pin interval is unchanged.
+3. **An Enter queued before shutdown recreated a pane and its timers.** Work the hook queues
+   carries `reviewHold._generation`, which `install` and `remove` advance; `_noteSubmission` and
+   `_noteTyping` drop work from an older one (`reviewHold.isCurrent`). `terminalReading.stop`
+   also stops the trailing draw (`terminalLayout.stop`).
+4. **A waiting command lost its timeout when its pane got a new runtime id.** `adoptPane` stopped
+   the old key's timers. Each timer is now kept as a `terminalPanes.PaneTimer` with its deadline,
+   and `adoptPane` starts it again under the new key for the time it had left, with the pane's new
+   object.
+
 ## Open questions
 
 1. **Ask Windows Terminal to expose its marks?** Terminal's own accessibility plan already

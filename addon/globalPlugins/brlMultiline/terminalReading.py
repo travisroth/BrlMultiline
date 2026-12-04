@@ -50,6 +50,7 @@ JUMP_ITEM_TYPE = "terminalMark"
 def stop() -> None:
 	"""Stop every timer and forget every pane, and the output a hold noted, as the add-on stops."""
 	terminalPanes.reset()
+	terminalLayout.stop()
 	reviewHold.forgetOutput()
 
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import api
 import textInfos
+import wx
 from braille.regions.textInfo import TextInfoRegion
 from logHandler import log
 
@@ -34,6 +35,10 @@ takes most of one, and keeping the caret in view would scroll the prompt off."""
 
 OUTPUT_BELOW_CELL = 0xE4
 """Dots 3, 6, 7 and 8, the bottom half of the cell: output has arrived below the reader."""
+
+TRAILING_REDRAW_MS = 200
+"""How long after the last ask the input line is drawn once more, for a terminal that moves its
+caret after it has shown the text. See `redrawInputLine`."""
 
 CARET_DOTS = 0xC0
 """Dots 7 and 8, added to the cell the caret is on. NVDA draws its cursor only in the focus
@@ -97,22 +102,59 @@ def inputRows(columns: int) -> int:
 
 
 def redrawInputLine(obj) -> None:
-	"""The caret or the text moved in a terminal: where its layout is up for it, draw the input line
-	again shortly rather than at the next pin tick.
+	"""The caret or the text moved in a terminal, or a key was typed in it: where its layout is up
+	for it, draw the input line again shortly rather than at the next pin tick, and once more after
+	the burst.
 
-	Through the host's change scheduler, which folds a burst of keystrokes into one read and reads
-	only the layout's own segments. The pin timer still reads it as a fallback.
+	Through the host's change scheduler, which folds a burst of keystrokes into one read, 50 ms after
+	the first. A terminal may move its caret after it has shown the text, with no event to say so,
+	so the line is drawn once more `TRAILING_REDRAW_MS` after the last ask. The pin timer still
+	reads it as a fallback.
 	"""
 	try:
 		host = layoutHost()
-		if host is None:
-			return
-		focus = api.getFocusObject()
-		if focus is not obj and not focus == obj:
+		if host is None or not _isFocus(obj):
 			return
 		host.contentChanged()
+		_restartTrailing(obj)
 	except Exception:
 		log.debugWarning("BrlMultiline: could not ask for the input line to be drawn again", exc_info=True)
+
+
+_trailing = None
+"""The timer for drawing the input line once more after a burst, or None."""
+
+
+def _isFocus(obj) -> bool:
+	focus = api.getFocusObject()
+	return focus is obj or bool(focus == obj)
+
+
+def _restartTrailing(obj) -> None:
+	global _trailing
+	if _trailing is not None:
+		_trailing.Stop()
+	_trailing = wx.CallLater(TRAILING_REDRAW_MS, _redrawOnceMore, obj)
+
+
+def _redrawOnceMore(obj) -> None:
+	"""Draw the input line once more after a burst, where it is still the terminal's and the focus."""
+	global _trailing
+	_trailing = None
+	try:
+		host = layoutHost()
+		if host is not None and _isFocus(obj):
+			host.contentChanged()
+	except Exception:
+		log.debugWarning("BrlMultiline: could not draw the input line once more", exc_info=True)
+
+
+def stop() -> None:
+	"""Stop the drawing still to come after a burst."""
+	global _trailing
+	if _trailing is not None:
+		_trailing.Stop()
+		_trailing = None
 
 
 class InputLine:
