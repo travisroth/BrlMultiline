@@ -57,14 +57,23 @@ established there.
 
   Each feature object takes the plugin typed as a `Protocol` that names the plugin members the
   feature uses: `PictureHost`, `LayoutHost`, `TableHost`, `FocusHost`, `ViewerHost`,
-  `pinDialog.PinHost` for the pinned objects dialog's `PinManager`, and for the key layers
-  `keyLayerContexts.ContextHost`. The plugin fits each one without declaring it. The protocol is
-  the feature's dependency on the plugin, written down: when a feature starts using another
-  member of the plugin, add that member to its protocol. `test_hostProtocols` reads the source and
-  fails when a feature uses a plugin member its protocol does not list, when a protocol lists one
-  its feature does not use, or when a protocol's member is missing from the plugin or has other
-  parameters there. It checks names and parameters, not types. Pyright checks the types, and is a
-  gate in CI, but it cannot see that a feature reaches only the members its protocol lists.
+  `pinDialog.PinHost` for the pinned objects dialog's `PinManager`, for the key layers
+  `keyLayerContexts.ContextHost`, `appLayoutHost.AppLayoutPlugin` for `AppLayoutHost`,
+  `flowBand.BandHost` and `graphicsMode.GraphicsHost`. The plugin fits each one without declaring
+  it. The protocol is the feature's dependency on the plugin, written down: when a feature starts
+  using another member of the plugin, add that member to its protocol.
+
+  Code with no feature object reaches the plugin through `getPlugin()`, typed by a protocol of its
+  module and from one place in it: `patches.PatchHost` by `_plugin` and `_band`, and
+  `terminalLayout.TerminalHost` by `terminalLayout.layoutHost`, which the review hold and the
+  input line's redraw ask rather than looking for the layout themselves.
+
+  `test_hostProtocols` reads the source and fails when a module uses a plugin member its protocol
+  does not list, as `plugin.name` or `getattr(plugin, "name")` with `plugin` or `self.plugin`, when
+  a protocol lists one its module does not use, or when a protocol's member is missing from the
+  plugin or has other parameters there. It checks names and parameters, not types. Pyright does
+  not check them either: `reportArgumentType` is among the rules NVDA turns off, so passing the
+  plugin where a protocol is wanted is not checked.
 
   A feature changes the plugin's state through the plugin's own operations, never by writing to
   what it reads: `pins` is a read only view, and a pin moves by `movePin` or `landPin`. The same

@@ -34,7 +34,7 @@ See `docs/design/app-layouts-plan.md`.
 
 import dataclasses
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import api
 import wx
@@ -60,7 +60,9 @@ from .layout import SegmentRect
 from .objectMonitor import ObjectMonitor
 
 if TYPE_CHECKING:
-	from . import GlobalPlugin
+	from .appLayout import Room
+	from .container import DisplayContainer
+	from .panels import BraillePanel
 
 SETTLE_SECONDS = 0.25
 """How long the focus must stay put before a layout comes up, changes or goes.
@@ -185,10 +187,33 @@ def sameShape(first: AppLayout, second: AppLayout) -> bool:
 	return shape(first) == shape(second)
 
 
+class AppLayoutPlugin(Protocol):
+	"""What `AppLayoutHost` uses of the plugin. See docs/design/architecture.md, Module map."""
+
+	@property
+	def activePanels(self) -> "tuple[BraillePanel, ...]": ...
+
+	@property
+	def container(self) -> "DisplayContainer | None": ...
+
+	@property
+	def isTerminated(self) -> bool: ...
+
+	def activatePanel(self, panel: "BraillePanel") -> None: ...
+
+	def appLayoutRoom(self) -> "Room": ...
+
+	def appLayoutsInForce(self) -> bool: ...
+
+	def configuredFocusRect(self) -> SegmentRect | None: ...
+
+	def deactivatePanel(self, name: str) -> None: ...
+
+
 class AppLayoutHost:
 	"""Shows the focus's app layout, and takes it down. One per plugin."""
 
-	def __init__(self, plugin: "GlobalPlugin") -> None:
+	def __init__(self, plugin: AppLayoutPlugin) -> None:
 		self.plugin = plugin
 		self.shown: Shown | None = None
 		self._pending: tuple | None = None

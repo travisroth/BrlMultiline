@@ -148,8 +148,8 @@ class TestDrawingTheInputLineAgain(unittest.TestCase):
 
 class TestTheInputLine(unittest.TestCase):
 	def setUp(self):
-		terminalLayout.forget()
-		self.addCleanup(terminalLayout.forget)
+		reviewHold.forgetOutput()
+		self.addCleanup(reviewHold.forgetOutput)
 		self.terminal = FakeTerminal(["PS C:\\code> git log", "commit 1", "PS C:\\code> ec"], 2)
 		self.holding = False
 		patch = mock.patch.object(reviewHold, "isHolding", side_effect=lambda obj: self.holding)
@@ -179,7 +179,7 @@ class TestTheInputLine(unittest.TestCase):
 
 	def test_outputBelowTheHeldReaderMarksTheRowsLastCell(self):
 		self.holding = True
-		terminalLayout.noteOutput(self.terminal, "pane")
+		reviewHold.noteOutput(self.terminal, "pane")
 		with mock.patch.object(terminalReading, "paneKey", return_value="pane"):
 			region = self.region(width=20)
 		self.assertEqual(len(region.brailleCells), 20)
@@ -190,7 +190,7 @@ class TestTheInputLine(unittest.TestCase):
 	def test_theMarkIsAtTheEndOfTheSegmentItIsDrawnIn(self):
 		"""Planned as two rows of a Monarch, placed as the whole of a Focus 80."""
 		self.holding = True
-		terminalLayout.noteOutput(self.terminal, "pane")
+		reviewHold.noteOutput(self.terminal, "pane")
 		segment = types.SimpleNamespace(rect=types.SimpleNamespace(numRows=1, numCols=80))
 		buffer = types.SimpleNamespace(segmentForKey=lambda key: segment if key == "appLayout.1" else None)
 		monitor = objectMonitor.ObjectMonitor(terminalLayout.InputLine(self.terminal, 64), "appLayout.1")
@@ -207,16 +207,16 @@ class TestTheInputLine(unittest.TestCase):
 			self.holding = True
 			self.assertNotIn(terminalLayout.OUTPUT_BELOW_CELL, self.region().brailleCells)
 			self.holding = False
-			terminalLayout.noteOutput(self.terminal, "pane")
+			reviewHold.noteOutput(self.terminal, "pane")
 			self.assertNotIn(terminalLayout.OUTPUT_BELOW_CELL, self.region().brailleCells)
 
 	def test_theMarkGoesWithTheHold(self):
 		self.holding = True
-		terminalLayout.noteOutput(self.terminal, "pane")
+		reviewHold.noteOutput(self.terminal, "pane")
 		self.holding = False
-		self.assertFalse(terminalLayout.hasOutputBelow(self.terminal, "pane"))
+		self.assertFalse(reviewHold.hasOutputBelow(self.terminal, "pane"))
 		self.holding = True
-		self.assertFalse(terminalLayout.hasOutputBelow(self.terminal, "pane"))
+		self.assertFalse(reviewHold.hasOutputBelow(self.terminal, "pane"))
 
 	def test_aLineFillingTheRowHasTheMarkAfterABlank(self):
 		cells, toRaw = terminalLayout.withMarkAtEnd([1] * 20, list(range(20)), 20, 20)
@@ -234,7 +234,7 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 		terminal.windowHandle = 9
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminalReading.noteOutput(terminal)
-			self.assertTrue(terminalLayout.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+			self.assertTrue(reviewHold.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
 
 	def test_onlyWindowsTerminalsOutputNotificationsAreOutput(self):
 		terminal = object.__new__(terminalReading.TerminalReading)
@@ -242,9 +242,9 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 		key = terminalReading.paneKey(terminal)
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminal.event_UIA_notification(displayString="3 results", activityId="SearchResults")
-			self.assertFalse(terminalLayout.hasOutputBelow(terminal, key))
+			self.assertFalse(reviewHold.hasOutputBelow(terminal, key))
 			terminal.event_UIA_notification(displayString="done", activityId="TerminalTextOutput")
-			self.assertTrue(terminalLayout.hasOutputBelow(terminal, key))
+			self.assertTrue(reviewHold.hasOutputBelow(terminal, key))
 
 	def test_stoppingForgetsIt(self):
 		terminal = object.__new__(terminalReading.TerminalReading)
@@ -252,7 +252,7 @@ class TestReadingNotesOutputForTheInputLine(unittest.TestCase):
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminalReading.noteOutput(terminal)
 			terminalReading.stop()
-			self.assertFalse(terminalLayout.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+			self.assertFalse(reviewHold.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
 
 
 class TestTheBandAboveTheInputLine(unittest.TestCase):
@@ -318,8 +318,8 @@ class TestReviewOfPhase5(unittest.TestCase):
 	"""The review of 88aa34f."""
 
 	def setUp(self):
-		terminalLayout.forget()
-		self.addCleanup(terminalLayout.forget)
+		reviewHold.forgetOutput()
+		self.addCleanup(reviewHold.forgetOutput)
 		self.addCleanup(reviewHold.end)
 		self.terminal = FakeTerminal(["PS C:\\code> git log", "commit 1", "PS C:\\code> ec"], 2)
 
@@ -367,21 +367,21 @@ class TestReviewOfPhase5(unittest.TestCase):
 		self.addCleanup(terminalReading.stop)
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
 			terminalReading.noteCaret(terminal)
-			self.assertFalse(terminalLayout.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
+			self.assertFalse(reviewHold.hasOutputBelow(terminal, terminalReading.paneKey(terminal)))
 
 	def test_theMarkGoesWhenTheHoldEndsUnasked(self):
 		"""No refresh between two holds asks, so ending the hold has to forget."""
 		with mock.patch.object(reviewHold, "isHolding", return_value=True):
-			terminalLayout.noteOutput(self.terminal, "pane")
+			reviewHold.noteOutput(self.terminal, "pane")
 			reviewHold.end()
-			self.assertFalse(terminalLayout.hasOutputBelow(self.terminal, "pane"))
+			self.assertFalse(reviewHold.hasOutputBelow(self.terminal, "pane"))
 
 	def test_theMarkAndItsBlanksDoNotRoute(self):
 		with (
 			mock.patch.object(reviewHold, "isHolding", return_value=True),
 			mock.patch.object(terminalReading, "paneKey", return_value="pane"),
 		):
-			terminalLayout.noteOutput(self.terminal, "pane")
+			reviewHold.noteOutput(self.terminal, "pane")
 			region = self.region()
 		from brlMultiline import monitorRouting
 

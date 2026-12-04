@@ -11,10 +11,17 @@ docs/design/terminal-plan.md, decision 11 and "How phase 5 is built".
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Protocol
+
 import api
 import textInfos
 from braille.regions.textInfo import TextInfoRegion
 from logHandler import log
+
+from . import reviewHold
+
+if TYPE_CHECKING:
+	from .appLayoutHost import AppLayoutHost
 
 LAYOUT_NAME = "terminal"
 
@@ -32,8 +39,22 @@ CARET_DOTS = 0xC0
 """Dots 7 and 8, added to the cell the caret is on. NVDA draws its cursor only in the focus
 segment, which in this layout is the band."""
 
-_outputWhileHeld: set = set()
-"""The panes, by key, where output has arrived while the review hold held the reader's place."""
+
+class TerminalHost(Protocol):
+	"""What the terminal code uses of the plugin. See docs/design/architecture.md, Module map."""
+
+	appLayouts: AppLayoutHost
+
+
+def layoutHost() -> AppLayoutHost | None:
+	""":return: the plugin's app layout host while the layout up is the terminal's, else None."""
+	from . import getPlugin
+
+	plugin: TerminalHost | None = getPlugin()
+	host = getattr(plugin, "appLayouts", None) if plugin is not None else None
+	if host is None or not host.isUp or host.name != LAYOUT_NAME:
+		return None
+	return host
 
 
 def layoutFor(terminal, display) -> dict | None:
@@ -82,12 +103,9 @@ def redrawInputLine(obj) -> None:
 	Through the host's change scheduler, which folds a burst of keystrokes into one read and reads
 	only the layout's own segments. The pin timer still reads it as a fallback.
 	"""
-	from . import getPlugin
-
 	try:
-		plugin = getPlugin()
-		host = getattr(plugin, "appLayouts", None) if plugin is not None else None
-		if host is None or not host.isUp or host.name != LAYOUT_NAME:
+		host = layoutHost()
+		if host is None:
 			return
 		focus = api.getFocusObject()
 		if focus is not obj and not focus == obj:
@@ -95,36 +113,6 @@ def redrawInputLine(obj) -> None:
 		host.contentChanged()
 	except Exception:
 		log.debugWarning("BrlMultiline: could not ask for the input line to be drawn again", exc_info=True)
-
-
-def noteOutput(obj, key) -> None:
-	"""Output arrived in a pane: remember it where the review hold is holding the reader's place.
-
-	:param key: the pane's key, from `terminalReading.paneKey`.
-	"""
-	from . import reviewHold
-
-	if reviewHold.isHolding(obj):
-		_outputWhileHeld.add(key)
-
-
-def forget(key=None) -> None:
-	"""Forget output that arrived while held, for one pane, or for all where None."""
-	if key is None:
-		_outputWhileHeld.clear()
-	else:
-		_outputWhileHeld.discard(key)
-
-
-def hasOutputBelow(obj, key) -> bool:
-	""":return: whether output has arrived in a pane since the review hold began holding the reader's
-	place there. Forgotten once the hold has ended."""
-	from . import reviewHold
-
-	if not reviewHold.isHolding(obj):
-		_outputWhileHeld.discard(key)
-		return False
-	return key in _outputWhileHeld
 
 
 class InputLine:
@@ -174,7 +162,8 @@ class InputLineRegion(TextInfoRegion):
 
 	Always a line, whatever the reader's reading unit, since a terminal may make its whole buffer
 	one paragraph. The caret's cell has `CARET_DOTS`. A cell at the end of the row says output has
-	arrived below the reader while the review hold keeps their place; see `hasOutputBelow`. That
+	arrived below the reader while the review hold keeps their place; see
+	`reviewHold.hasOutputBelow`. That
 	cell and the blanks before it do not route.
 	"""
 
@@ -197,7 +186,7 @@ class InputLineRegion(TextInfoRegion):
 		try:
 			from .terminalReading import paneKey
 
-			below = hasOutputBelow(self.obj, paneKey(self.obj))
+			below = reviewHold.hasOutputBelow(self.obj, paneKey(self.obj))
 		except Exception:
 			log.debugWarning("BrlMultiline: could not tell whether output is below the reader", exc_info=True)
 			below = False

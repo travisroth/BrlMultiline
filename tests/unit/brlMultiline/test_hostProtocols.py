@@ -22,6 +22,11 @@ HOSTS = {
 	"PinHost": ("pinDialog", ["pinDialog"]),
 	"ContextHost": ("keyLayerContexts", ["keyLayerContexts", "keyLayerCommands"]),
 	"ViewerHost": ("viewer", ["viewer"]),
+	"AppLayoutPlugin": ("appLayoutHost", ["appLayoutHost"]),
+	"BandHost": ("flowBand", ["flowBand"]),
+	"GraphicsHost": ("graphicsMode", ["graphicsMode"]),
+	"PatchHost": ("patches", ["patches"]),
+	"TerminalHost": ("terminalLayout", ["terminalLayout", "reviewHold", "terminalReading"]),
 }
 """Each protocol: the module defining it, and the modules whose use of the plugin it lists."""
 
@@ -66,12 +71,13 @@ def pluginMembers() -> tuple[dict[str, ast.FunctionDef], set[str]]:
 
 
 def usedOfThePlugin(modules: list[str]) -> set[str]:
-	""":return: the plugin members the modules reach, as `plugin.name` or `getattr(plugin, "name")`."""
+	""":return: the plugin members the modules reach, as `plugin.name`, or `getattr(plugin, "name")`
+	with `plugin` or `self.plugin`."""
 	used: set[str] = set()
 	for module in modules:
 		text = source(module)
 		used |= set(re.findall(r"\bplugin\.(\w+)", text))
-		used |= set(re.findall(r'getattr\(plugin, "(\w+)"', text))
+		used |= set(re.findall(r'getattr\((?:self\.)?plugin, "(\w+)"', text))
 	return used
 
 

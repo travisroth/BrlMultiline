@@ -18,6 +18,7 @@ Read the tactile graphics plan's phase 2 before changing anything here.
 """
 
 import math
+from typing import TYPE_CHECKING, Protocol
 
 import braille
 import ui
@@ -26,7 +27,7 @@ from logHandler import log
 from .chartDraw import drawGuides, numberText
 from .graphics import GraphicsSurface, PinRect, findSurface
 from .layout import SegmentRect
-from .panels import GraphicsPanel, PanelOwner
+from .panels import BraillePanel, GraphicsPanel, PanelOwner
 from .routing import RoutingPolicy
 
 import addonHandler
@@ -291,6 +292,25 @@ class GraphicsRoutingPolicy(RoutingPolicy):
 		return f"<{type(self).__name__}>"
 
 
+if TYPE_CHECKING:
+	from .container import DisplayContainer
+
+
+class GraphicsHost(Protocol):
+	"""What `GraphicsMode` uses of the plugin. See docs/design/architecture.md, Module map."""
+
+	@property
+	def container(self) -> "DisplayContainer | None": ...
+
+	def activatePanel(self, panel: BraillePanel) -> None: ...
+
+	def deactivatePanel(self, name: str) -> None: ...
+
+	def onGraphicsChanged(self) -> None: ...
+
+	def onPointMarked(self, index: int) -> None: ...
+
+
 class GraphicsMode(PanelOwner):
 	"""A drawing shown on part of the display, and the state that makes it readable.
 
@@ -298,7 +318,7 @@ class GraphicsMode(PanelOwner):
 	`enter` replaces the first, because there is one panel and one overlay key.
 	"""
 
-	def __init__(self, plugin):
+	def __init__(self, plugin: GraphicsHost):
 		"""
 		:param plugin: the global plugin, for its claims.
 		"""

@@ -65,6 +65,9 @@ too, and is a submission, which ends the hold."""
 _held = None
 """The terminal whose review position is held, or None."""
 
+_outputWhileHeld: set = set()
+"""The panes, by key, where output has arrived while the hold held the reader's place."""
+
 
 def isHolding(obj) -> bool:
 	""":return: whether the hold is on, over this object. Braille turned off or set to show speech
@@ -94,9 +97,30 @@ def end() -> None:
 	if _held is not None:
 		log.debug("BrlMultiline: the review hold ends")
 	_held = None
-	from . import terminalLayout
+	forgetOutput()
 
-	terminalLayout.forget()
+
+def forgetOutput() -> None:
+	"""Forget the output that arrived in every pane while held."""
+	_outputWhileHeld.clear()
+
+
+def noteOutput(obj, key) -> None:
+	"""Output arrived in a pane: remember it where the hold is holding the reader's place there.
+
+	:param key: the pane's key, from `terminalReading.paneKey`.
+	"""
+	if isHolding(obj):
+		_outputWhileHeld.add(key)
+
+
+def hasOutputBelow(obj, key) -> bool:
+	""":return: whether output has arrived in a pane since the hold began holding the reader's place
+	there. Forgotten once the hold has ended."""
+	if not isHolding(obj):
+		_outputWhileHeld.discard(key)
+		return False
+	return key in _outputWhileHeld
 
 
 def noteReaderReviewMove(handler) -> None:
@@ -160,11 +184,21 @@ def isTerminal(obj) -> bool:
 
 def _isTerminalLayoutUp() -> bool:
 	""":return: whether the app layout up is the terminal's."""
-	from . import getPlugin, terminalLayout
+	from . import terminalLayout
 
-	plugin = getPlugin()
-	host = getattr(plugin, "appLayouts", None) if plugin is not None else None
-	return host is not None and host.isUp and host.name == terminalLayout.LAYOUT_NAME
+	return terminalLayout.layoutHost() is not None
+
+
+def scriptName(gesture) -> str | None:
+	""":return: the name of a gesture's command without `script_`, "" where it has none, or None
+	where it cannot be found."""
+	try:
+		script = gesture.script
+	except Exception:
+		log.debugWarning("BrlMultiline: could not find a gesture's command", exc_info=True)
+		return None
+	name = getattr(script, "__name__", "") if script is not None else ""
+	return name.removeprefix("script_")
 
 
 def keepsTheHold(gesture) -> bool:
@@ -177,13 +211,7 @@ def keepsTheHold(gesture) -> bool:
 	"""
 	if getattr(gesture, "isModifier", False):
 		return True
-	try:
-		script = gesture.script
-	except Exception:
-		log.debugWarning("BrlMultiline: could not find a gesture's command", exc_info=True)
-		return False
-	name = getattr(script, "__name__", "") if script is not None else ""
-	name = name.removeprefix("script_")
+	name = scriptName(gesture)
 	return bool(name) and (name in READING_BRAILLE or name.startswith(READING_PREFIXES))
 
 
@@ -199,13 +227,9 @@ def keepsTheHoldWhileTyping(gesture) -> bool:
 	"""
 	if terminalMarks.isSubmission(gesture) or not _shouldHoldWhileTyping():
 		return False
-	try:
-		script = gesture.script
-	except Exception:
-		log.debugWarning("BrlMultiline: could not find a gesture's command", exc_info=True)
+	name = scriptName(gesture)
+	if name is None:
 		return False
-	name = getattr(script, "__name__", "") if script is not None else ""
-	name = name.removeprefix("script_")
 	if not name:
 		# A key with no command types itself.
 		return hasattr(gesture, "mainKeyName")

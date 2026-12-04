@@ -21,7 +21,7 @@ cells no hardware has. See `bandRect`.
 import dataclasses
 import itertools
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import api
 from logHandler import log
@@ -56,7 +56,7 @@ from .flowSegment import FlowBufferSegment
 from .layout import SegmentRect, wholeDisplayRect
 from .views import focusDisplayDriver
 from .flowSources import DocumentFlowSource, documentFor
-from .panels import FlowPanel, PanelOwner
+from .panels import BraillePanel, FlowPanel, PanelOwner
 
 FILL_AGAIN_MILLIS = 120
 """How long after a fill that ran out of budget the band tries again.
@@ -110,7 +110,9 @@ def _now() -> float:
 
 
 if TYPE_CHECKING:
+	from .appLayoutHost import AppLayoutHost
 	from .container import DisplayContainer
+	from .flowTableSource import TableRequest
 
 BAND_NAME = "flow"
 """The panel's name, and so the key of its single segment."""
@@ -139,6 +141,22 @@ focus from one document to another with the same generation would let a stale an
 a block in the new one, and the reader would be put somewhere arbitrary."""
 
 
+class BandHost(Protocol):
+	"""What `FlowBand` uses of the plugin. See docs/design/architecture.md, Module map."""
+
+	appLayouts: "AppLayoutHost"
+	tableRequest: "TableRequest"
+
+	@property
+	def container(self) -> "DisplayContainer | None": ...
+
+	def activatePanel(self, panel: BraillePanel) -> None: ...
+
+	def deactivatePanel(self, name: str) -> None: ...
+
+	def roomForFlow(self, rect: SegmentRect) -> SegmentRect: ...
+
+
 class FlowBand(PanelOwner):
 	"""One flow, claimed onto the display and kept fed.
 
@@ -147,7 +165,7 @@ class FlowBand(PanelOwner):
 	to a different one; the claim on the display outlives that.
 	"""
 
-	def __init__(self, plugin) -> None:
+	def __init__(self, plugin: BandHost) -> None:
 		"""
 		:param plugin: the global plugin, for the display and its claims.
 		"""

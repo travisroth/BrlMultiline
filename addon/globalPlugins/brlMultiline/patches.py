@@ -34,6 +34,7 @@ restart, but a method another add-on has since replaced is left alone. See `remo
 """
 
 import time
+from typing import TYPE_CHECKING, Protocol
 
 import config
 import keyboardHandler
@@ -44,6 +45,38 @@ from logHandler import log
 
 from . import flowCursor, glyphFlow, panning, reviewHold, tableRowLine
 from .container import DisplayContainer
+
+if TYPE_CHECKING:
+	from .appLayoutHost import AppLayoutHost
+	from .flowBand import FlowBand
+
+
+class PatchHost(Protocol):
+	"""What the patches use of the plugin. See docs/design/architecture.md, Module map."""
+
+	appLayouts: "AppLayoutHost"
+	flowBand: "FlowBand | None"
+
+	@property
+	def monitoredKeys(self) -> set[str]: ...
+
+	def refreshAppLayoutInTurn(self, allowance: float) -> bool: ...
+
+	def refreshMonitorsInTurn(self, allowance: float) -> bool: ...
+
+
+def _plugin() -> PatchHost | None:
+	""":return: the running plugin, or None where it is not loaded."""
+	from . import getPlugin
+
+	return getPlugin()
+
+
+def _band() -> "FlowBand | None":
+	""":return: the plugin's flow band, or None where there is no plugin or no band."""
+	plugin = _plugin()
+	return getattr(plugin, "flowBand", None) if plugin is not None else None
+
 
 _owners: dict[str, object] = {}
 """The class each patched name belongs to, since they are no longer all on one class."""
@@ -227,9 +260,7 @@ def _refreshPinnedObjects(busy: bool = False) -> None:
 		_monitorsRefreshedAt, \
 		_layoutRefreshedAt, \
 		_layoutUnfinished
-	from . import getPlugin
-
-	plugin = getPlugin()
+	plugin = _plugin()
 	layoutUp = plugin is not None and plugin.appLayouts.isUp
 	if plugin is None or not (plugin.monitoredKeys or layoutUp):
 		# An app layout counts even with every segment blank, since a blank reading pane is
@@ -287,10 +318,7 @@ def _tellTheBand(document) -> None:
 
 	:param document: the virtual buffer that changed.
 	"""
-	from . import getPlugin
-
-	plugin = getPlugin()
-	band = getattr(plugin, "flowBand", None) if plugin is not None else None
+	band = _band()
 	if band is None:
 		return
 	band.documentChanged(document)
@@ -314,10 +342,7 @@ def _setTetherTellingTheBand(self: BrailleHandler, tether, auto: bool = False) -
 
 
 def _tellTheBandTheTetherChanged() -> None:
-	from . import getPlugin
-
-	plugin = getPlugin()
-	band = getattr(plugin, "flowBand", None) if plugin is not None else None
+	band = _band()
 	if band is not None:
 		band.tetherChanged()
 

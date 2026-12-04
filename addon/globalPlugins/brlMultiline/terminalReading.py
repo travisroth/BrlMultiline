@@ -25,7 +25,7 @@ from logHandler import log
 from NVDAObjects import NVDAObject
 from scriptHandler import getLastScriptRepeatCount, script
 
-from . import SCRIPT_CATEGORY, flowQuickNav, terminalCopy, terminalLayout, terminalMarks
+from . import SCRIPT_CATEGORY, flowQuickNav, reviewHold, terminalCopy, terminalLayout, terminalMarks
 
 addonHandler.initTranslation()
 
@@ -229,7 +229,7 @@ def stop() -> None:
 	_timers.clear()
 	_panes.clear()
 	_paneObjects.clear()
-	terminalLayout.forget()
+	reviewHold.forgetOutput()
 
 
 def _restart(name: str, obj, milliseconds: int, function, *args, key=None) -> None:
@@ -239,16 +239,16 @@ def _restart(name: str, obj, milliseconds: int, function, *args, key=None) -> No
 	"""
 	pane = paneKey(obj) if key is None else key
 	_cancel(name, obj, pane)
-	key = (name, pane)
+	timerKey = (name, pane)
 	cell: list = []
-	cell.append(wx.CallLater(milliseconds, _fire, key, cell, function, obj, *args))
-	_timers[key] = cell[0]
+	cell.append(wx.CallLater(milliseconds, _fire, timerKey, cell, function, obj, *args))
+	_timers[timerKey] = cell[0]
 
 
-def _fire(key, cell: list, function, obj, *args) -> None:
+def _fire(timerKey, cell: list, function, obj, *args) -> None:
 	"""Run a pane's timer, forgetting it first unless a newer one has taken its place."""
-	if _timers.get(key) is cell[0]:
-		del _timers[key]
+	if _timers.get(timerKey) is cell[0]:
+		del _timers[timerKey]
 	function(obj, *args)
 
 
@@ -451,7 +451,7 @@ def noteOutput(obj) -> None:
 	"""Output arrived: note it for the input line where the reader's place is held, judge the
 	waiting Enter once things have stopped changing, and draw the input line again."""
 	key = paneKey(obj)
-	terminalLayout.noteOutput(obj, key)
+	reviewHold.noteOutput(obj, key)
 	_awaitSettle(obj, key)
 	terminalLayout.redrawInputLine(obj)
 
