@@ -2,7 +2,7 @@
 
 * Author: Travis Roth
 * NVDA compatibility: 2026.3 and later.
-* Download: [BrlMultiline 2026.3.3](https://github.com/travisroth/BrlMultiline/releases/download/v2026.3.3/BrlMultiline-2026.3.3.nvda-addon)
+* Download: [BrlMultiline 2026.3.4](https://github.com/travisroth/BrlMultiline/releases/download/v2026.3.4/BrlMultiline-2026.3.4.nvda-addon)
 
 BrlMultiline is an NVDA add-on for getting more out of a multi-line braille display, or out
 of two or more displays used together.
@@ -606,9 +606,12 @@ spreadsheet controls when available" in NVDA's Advanced settings, cells are read
 way instead.
 
 Separately from the flow: on any Excel cell, the header you marked is shown in NVDA's ordinary
-braille line, after the cell's coordinates. NVDA speaks this header but did not show it in
-braille (it is an ommission in NVDA's Excel appModule)). It follows NVDA's setting for reporting table headers in Document Formatting, and stays on the
-display for every cell in the column rather than being shown once.
+braille line, after the cell's coordinates. NVDA speaks this header but does not show it in
+braille (an omission in NVDA's Excel app module). It follows NVDA's setting for reporting table
+headers in Document Formatting, and stays on the display for every cell in the column rather than
+being shown once. A cell that holds a formula shows the formula after the headers, such as
+"1200 B2 Q1 =SUM(B3:B9)", so you can check it without moving to the formula bar. A cell holding
+a plain value shows no formula.
 
 ## Arrow keys in a table
 

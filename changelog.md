@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.3.4
 
 Added:
 
@@ -45,6 +45,9 @@ Added:
   and classic lists, and on Excel worksheets, not only in browse mode tables. A worksheet's row is
   read in one call and leaves out hidden columns; a row too wide to read whole shows the 64 cells
   around yours, and panning carries on along the row.
+
+- **A cell's formula in Excel's braille line.** A cell that holds a formula shows it after its
+  headers, such as "1200 B2 Q1 =SUM(B3:B9)", so it can be checked without the formula bar.
 
 - **App layouts may say their focus part needs rows.** For add-on authors: a focus segment may
   set `"needsRows": True`, and a spread layout tells the app module each display's rows and cells
